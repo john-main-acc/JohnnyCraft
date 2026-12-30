@@ -1,0 +1,244 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public, PII-free player profile linking a Firebase account to a customizable JohnnyCraft username.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\- ]+$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-only private account email isolated from public player profiles.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "WorldRoom": {
+      "title": "WorldRoom",
+      "description": "Shared multiplayer world room storing seed, play mode, visibility, and owner metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "playMode": {
+          "type": "string",
+          "enum": ["survival", "creative"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "seed", "playMode", "isPublic", "ownerId", "createdAt", "updatedAt"]
+    },
+    "WorldBlock": {
+      "title": "WorldBlock",
+      "description": "Persisted voxel delta override for a multiplayer world, including slab/stair orientation meta.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "blockId": {
+          "type": "integer"
+        },
+        "meta": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["x", "y", "z", "blockId", "meta", "updatedBy", "updatedAt"]
+    },
+    "WorldSign": {
+      "title": "WorldSign",
+      "description": "Persisted 3D oak sign placement and four-line text message inside a multiplayer world.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "lines": {
+          "type": "array"
+        },
+        "yaw": {
+          "type": "number"
+        },
+        "wallMounted": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["x", "y", "z", "lines", "yaw", "wallMounted", "updatedBy", "updatedAt"]
+    },
+    "WorldPlayer": {
+      "title": "WorldPlayer",
+      "description": "Live multiplayer player presence and avatar transform inside a world room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\- ]+$"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "yaw": {
+          "type": "number"
+        },
+        "pitch": {
+          "type": "number"
+        },
+        "color": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "x", "y", "z", "yaw", "pitch", "color", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Public player profile linking a Google account to its chosen JohnnyCraft username."
+    },
+    "/users/{uid}/private/{docId}": {
+      "schema": { "$ref": "UserPrivateInfo" },
+      "description": "Owner-only isolated PII document (info) storing the signed-in account email."
+    },
+    "/worlds/{worldId}": {
+      "schema": { "$ref": "WorldRoom" },
+      "description": "Multiplayer world room metadata (seed, game mode, visibility, owner)."
+    },
+    "/worlds/{worldId}/blocks/{blockKey}": {
+      "schema": { "$ref": "WorldBlock" },
+      "description": "Persisted block edits (including slab and stair orientation metadata)."
+    },
+    "/worlds/{worldId}/signs/{signKey}": {
+      "schema": { "$ref": "WorldSign" },
+      "description": "Persisted 3D oak sign text and orientation."
+    },
+    "/worlds/{worldId}/players/{uid}": {
+      "schema": { "$ref": "WorldPlayer" },
+      "description": "Real-time player presence and position inside a shared world."
+    }
+  }
+}

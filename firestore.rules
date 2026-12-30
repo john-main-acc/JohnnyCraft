@@ -1,0 +1,302 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable hardened primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorldId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBlockKey(key) {
+      return key is string && key.size() >= 5 && key.size() <= 32 && key.matches('^-?[0-9]+_[0-9]+_-?[0-9]+$');
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.size() >= 1 && name.size() <= 16 && name.matches('^[a-zA-Z0-9_\\- ]+$');
+    }
+
+    function isValidHexColor(color) {
+      return color is string && color.size() == 7 && color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // Master Gate: parent world exists and is either public or owned by the caller
+    function canAccessWorld(worldId) {
+      return exists(/databases/$(database)/documents/worlds/$(worldId)) && (
+        get(/databases/$(database)/documents/worlds/$(worldId)).data.isPublic == true ||
+        get(/databases/$(database)/documents/worlds/$(worldId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints (strict keys, types, ranges, identity)
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data, pathUid) {
+      return data.keys().hasAll(['uid', 'username', 'avatarColor', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'avatarColor', 'createdAt', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        data.uid == pathUid &&
+        isValidId(data.uid) &&
+        isValidUsername(data.username) &&
+        isValidHexColor(data.avatarColor) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, pathUid) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        data.uid == pathUid &&
+        isValidId(data.uid) &&
+        data.email is string &&
+        data.email.size() >= 1 &&
+        data.email.size() <= 254 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorld(data, pathWorldId) {
+      return data.keys().hasAll(['id', 'name', 'seed', 'playMode', 'isPublic', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'seed', 'playMode', 'isPublic', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.id == pathWorldId &&
+        isValidWorldId(data.id) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 32 &&
+        data.seed is int &&
+        data.seed >= 0 &&
+        data.seed <= 4294967295 &&
+        (data.playMode == 'survival' || data.playMode == 'creative') &&
+        data.isPublic is bool &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorldBlock(data) {
+      return data.keys().hasAll(['x', 'y', 'z', 'blockId', 'meta', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['x', 'y', 'z', 'blockId', 'meta', 'updatedBy', 'updatedAt']) &&
+        data.x is int && data.x >= -512 && data.x <= 512 &&
+        data.y is int && data.y >= 0 && data.y < 64 &&
+        data.z is int && data.z >= -512 && data.z <= 512 &&
+        data.blockId is int && data.blockId >= 0 && data.blockId <= 14 &&
+        data.meta is int && data.meta >= 0 && data.meta <= 5 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorldSign(data) {
+      return data.keys().hasAll(['x', 'y', 'z', 'lines', 'yaw', 'wallMounted', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['x', 'y', 'z', 'lines', 'yaw', 'wallMounted', 'updatedBy', 'updatedAt']) &&
+        data.x is int && data.x >= -512 && data.x <= 512 &&
+        data.y is int && data.y >= 0 && data.y < 64 &&
+        data.z is int && data.z >= -512 && data.z <= 512 &&
+        data.lines is list &&
+        data.lines.size() == 4 &&
+        data.lines[0] is string && data.lines[0].size() <= 18 &&
+        data.lines[1] is string && data.lines[1].size() <= 18 &&
+        data.lines[2] is string && data.lines[2].size() <= 18 &&
+        data.lines[3] is string && data.lines[3].size() <= 18 &&
+        data.yaw is number && data.yaw >= -10 && data.yaw <= 10 &&
+        data.wallMounted is bool &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorldPlayer(data, pathUid) {
+      return data.keys().hasAll(['uid', 'username', 'x', 'y', 'z', 'yaw', 'pitch', 'color', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'x', 'y', 'z', 'yaw', 'pitch', 'color', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        data.uid == pathUid &&
+        isValidId(data.uid) &&
+        isValidUsername(data.username) &&
+        data.x is number && data.x >= -2000 && data.x <= 2000 &&
+        data.y is number && data.y >= -50 && data.y <= 200 &&
+        data.z is number && data.z >= -2000 && data.z <= 2000 &&
+        data.yaw is number && data.yaw >= -10000 && data.yaw <= 10000 &&
+        data.pitch is number && data.pitch >= -2 && data.pitch <= 2 &&
+        isValidHexColor(data.color) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // /users/{uid} — Public PII-free player profile (linked username)
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if false;
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarColor', 'updatedAt']);
+      allow delete: if false;
+
+      // /users/{uid}/private/info — Strictly owner-only isolated PII
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(docId) && docId == 'info' && uid == request.auth.uid;
+        allow list: if false;
+        allow create: if isVerifiedSignedIn() &&
+          isValidId(uid) &&
+          docId == 'info' &&
+          isValidUserPrivate(incoming(), uid) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedSignedIn() &&
+          isValidId(uid) &&
+          docId == 'info' &&
+          isValidUserPrivate(incoming(), uid) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /worlds/{worldId} — Multiplayer world rooms
+    // ------------------------------------------------------------------
+    match /worlds/{worldId} {
+      allow get: if isSignedIn() &&
+        isValidWorldId(worldId) &&
+        (resource == null || resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedSignedIn() &&
+        isValidWorldId(worldId) &&
+        isValidWorld(incoming(), worldId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() &&
+        isValidWorldId(worldId) &&
+        isValidWorld(incoming(), worldId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'seed', 'playMode', 'isPublic', 'updatedAt']);
+      allow delete: if isVerifiedSignedIn() &&
+        isValidWorldId(worldId) &&
+        existing().ownerId == request.auth.uid;
+
+      // /worlds/{worldId}/blocks/{blockKey} — Persisted voxel edits
+      match /blocks/{blockKey} {
+        allow get: if isSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(blockKey) &&
+          canAccessWorld(worldId);
+        allow list: if isSignedIn() && canAccessWorld(worldId);
+        allow create: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(blockKey) &&
+          isValidWorldBlock(incoming()) &&
+          incoming().updatedAt == request.time &&
+          canAccessWorld(worldId);
+        allow update: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(blockKey) &&
+          isValidWorldBlock(incoming()) &&
+          incoming().x == existing().x &&
+          incoming().y == existing().y &&
+          incoming().z == existing().z &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['blockId', 'meta', 'updatedBy', 'updatedAt']) &&
+          canAccessWorld(worldId);
+        allow delete: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(blockKey) &&
+          canAccessWorld(worldId);
+      }
+
+      // /worlds/{worldId}/signs/{signKey} — Persisted 3D oak signs
+      match /signs/{signKey} {
+        allow get: if isSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(signKey) &&
+          canAccessWorld(worldId);
+        allow list: if isSignedIn() && canAccessWorld(worldId);
+        allow create: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(signKey) &&
+          isValidWorldSign(incoming()) &&
+          incoming().updatedAt == request.time &&
+          canAccessWorld(worldId);
+        allow update: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(signKey) &&
+          isValidWorldSign(incoming()) &&
+          incoming().x == existing().x &&
+          incoming().y == existing().y &&
+          incoming().z == existing().z &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lines', 'yaw', 'wallMounted', 'updatedBy', 'updatedAt']) &&
+          canAccessWorld(worldId);
+        allow delete: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(signKey) &&
+          canAccessWorld(worldId);
+      }
+
+      // /worlds/{worldId}/players/{uid} — Live player presence & avatars
+      match /players/{uid} {
+        allow get: if isSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidId(uid) &&
+          canAccessWorld(worldId);
+        allow list: if isSignedIn() && canAccessWorld(worldId);
+        allow create: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidId(uid) &&
+          isValidWorldPlayer(incoming(), uid) &&
+          incoming().updatedAt == request.time &&
+          canAccessWorld(worldId);
+        allow update: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidId(uid) &&
+          isValidWorldPlayer(incoming(), uid) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'x', 'y', 'z', 'yaw', 'pitch', 'color', 'updatedAt']) &&
+          canAccessWorld(worldId);
+        allow delete: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidId(uid) &&
+          uid == request.auth.uid &&
+          canAccessWorld(worldId);
+      }
+    }
+  }
+}
