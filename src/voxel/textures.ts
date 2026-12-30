@@ -389,6 +389,251 @@ function drawSignIcon(): string {
   });
 }
 
+function drawShovelIcon(headDark: string, headMid: string, headLight: string): string {
+  return drawSpriteIcon((px) => {
+    for (let i = 0; i < 9; i++) {
+      const x = 3 + i;
+      const y = 12 - i;
+      px(x, y, i % 2 === 0 ? '#8c6438' : '#704d28');
+      px(x, y - 1, '#4a3117');
+      px(x + 1, y, '#3d2812');
+    }
+    const head: Array<[number, number, string]> = [
+      [10, 2, headDark], [11, 2, headLight], [12, 2, headLight], [13, 2, headDark],
+      [9, 3, headDark], [10, 3, headLight], [11, 3, headMid], [12, 3, headLight], [13, 3, headMid], [14, 3, headDark],
+      [9, 4, headDark], [10, 4, headMid], [11, 4, headLight], [12, 4, headMid], [13, 4, headDark],
+      [10, 5, headDark], [11, 5, headMid], [12, 5, headDark],
+      [11, 6, headDark],
+    ];
+    for (const [x, y, col] of head) px(x, y, col);
+  });
+}
+
+function drawHoeIcon(headDark: string, headMid: string, headLight: string): string {
+  return drawSpriteIcon((px) => {
+    for (let i = 0; i < 9; i++) {
+      const x = 3 + i;
+      const y = 12 - i;
+      px(x, y, i % 2 === 0 ? '#8c6438' : '#704d28');
+      px(x, y - 1, '#4a3117');
+      px(x + 1, y, '#3d2812');
+    }
+    const blade: Array<[number, number, string]> = [
+      [6, 2, headDark], [7, 2, headLight], [8, 2, headLight], [9, 2, headMid], [10, 2, headMid], [11, 2, headDark],
+      [7, 3, headDark], [8, 3, headMid], [9, 3, headLight], [10, 3, headMid], [11, 3, headLight], [12, 3, headDark],
+      [10, 4, headDark], [11, 4, headMid], [12, 4, headMid],
+      [11, 5, headDark], [12, 5, headDark],
+    ];
+    for (const [x, y, col] of blade) px(x, y, col);
+  });
+}
+
+function drawAxeIcon(headDark: string, headMid: string, headLight: string): string {
+  return drawSpriteIcon((px) => {
+    for (let i = 0; i < 10; i++) {
+      const x = 2 + i;
+      const y = 13 - i;
+      px(x, y, i % 2 === 0 ? '#6e4b28' : '#855a30');
+      if (i > 0) px(x + 1, y, '#4a3118');
+    }
+    const head: Array<[number, number, string]> = [
+      [8, 1, headDark], [9, 1, headLight], [10, 1, headLight],
+      [7, 2, headDark], [8, 2, headMid], [9, 2, headLight], [10, 2, headMid], [11, 2, headDark],
+      [6, 3, headDark], [7, 3, headLight], [8, 3, headMid], [9, 3, headLight], [10, 3, headMid], [11, 3, headMid], [12, 3, headDark],
+      [6, 4, headDark], [7, 4, headMid], [8, 4, headMid], [9, 4, headDark], [11, 4, headMid], [12, 4, headDark],
+      [7, 5, headDark], [8, 5, headDark],
+      [11, 5, headDark], [12, 5, headDark],
+    ];
+    for (const [x, y, col] of head) px(x, y, col);
+  });
+}
+
+function drawCoalIcon(): string {
+  return drawSpriteIcon((px) => {
+    const pts: Array<[number, number, string]> = [
+      [6, 3, '#17191c'], [7, 3, '#2d3138'], [8, 3, '#3b4049'], [9, 3, '#1f2226'],
+      [4, 4, '#17191c'], [5, 4, '#2a2e34'], [6, 4, '#444a54'], [7, 4, '#363b44'], [8, 4, '#26292f'], [9, 4, '#2f343c'], [10, 4, '#191b1f'],
+      [3, 5, '#141618'], [4, 5, '#2b2f36'], [5, 5, '#3e444e'], [6, 5, '#292d34'], [7, 5, '#1d2025'], [8, 5, '#393e47'], [9, 5, '#2b2f36'], [10, 5, '#21242a'], [11, 5, '#141618'],
+      [3, 6, '#141618'], [4, 6, '#23262c'], [5, 6, '#32373f'], [6, 6, '#4d5460'], [7, 6, '#31363e'], [8, 6, '#22252b'], [9, 6, '#353a42'], [10, 6, '#202328'], [11, 6, '#141618'],
+      [3, 7, '#121416'], [4, 7, '#1e2126'], [5, 7, '#2c3037'], [6, 7, '#343941'], [7, 7, '#262a30'], [8, 7, '#1b1e23'], [9, 7, '#2b2f36'], [10, 7, '#1c1e23'], [11, 7, '#121416'],
+      [4, 8, '#121416'], [5, 8, '#1c1f24'], [6, 8, '#282c32'], [7, 8, '#32373f'], [8, 8, '#22252a'], [9, 8, '#1a1d21'], [10, 8, '#141618'],
+      [5, 9, '#121416'], [6, 9, '#1f2228'], [7, 9, '#24282e'], [8, 9, '#1b1e22'], [9, 9, '#141618'],
+      [6, 10, '#101214'], [7, 10, '#181a1f'], [8, 10, '#121416'],
+    ];
+    for (const [x, y, col] of pts) px(x, y, col);
+  });
+}
+
+function drawRawIronIcon(): string {
+  return drawSpriteIcon((px) => {
+    const pts: Array<[number, number, string]> = [
+      [6, 4, '#6b5344'], [7, 4, '#b88f74'], [8, 4, '#d8b498'], [9, 4, '#8b6e58'],
+      [5, 5, '#6b5344'], [6, 5, '#c49d82'], [7, 5, '#e8cbb4'], [8, 5, '#c8a388'], [9, 5, '#7e6352'], [10, 5, '#5b463a'],
+      [4, 6, '#5e493d'], [5, 6, '#9c7d67'], [6, 6, '#d9b59a'], [7, 6, '#9d8270'], [8, 6, '#e2c4ab'], [9, 6, '#b8947a'], [10, 6, '#7a6150'], [11, 6, '#544237'],
+      [4, 7, '#524036'], [5, 7, '#c7a48a'], [6, 7, '#e8ccb6'], [7, 7, '#876d5d'], [8, 7, '#c4a288'], [9, 7, '#997a64'], [10, 7, '#755c4c'], [11, 7, '#4c3b32'],
+      [5, 8, '#5b483d'], [6, 8, '#9f7f69'], [7, 8, '#cfa98e'], [8, 8, '#9e806b'], [9, 8, '#775e4e'], [10, 8, '#564338'],
+      [5, 9, '#4c3c33'], [6, 9, '#856b58'], [7, 9, '#a68771'], [8, 9, '#7a6151'], [9, 9, '#574439'],
+      [6, 10, '#493930'], [7, 10, '#695345'], [8, 10, '#59463b'],
+    ];
+    for (const [x, y, col] of pts) px(x, y, col);
+  });
+}
+
+function drawIronIngotIcon(): string {
+  return drawSpriteIcon((px) => {
+    for (let x = 3; x <= 12; x++) px(x, 6, x < 10 ? '#e6e9ee' : '#c6ccd4');
+    for (let x = 2; x <= 13; x++) {
+      px(x, 7, x === 2 || x === 13 ? '#6d737c' : x < 9 ? '#f2f4f7' : '#cfd4dc');
+      px(x, 8, x === 2 || x === 13 ? '#595f68' : x < 10 ? '#c9cfd8' : '#a4acb8');
+      px(x, 9, x === 2 || x === 13 ? '#4b5058' : '#8f96a2');
+    }
+    for (let x = 3; x <= 12; x++) px(x, 10, '#5d636c');
+    for (let x = 4; x <= 11; x++) px(x, 5, '#7c838d');
+  });
+}
+
+function drawRailIcon(): string {
+  return drawSpriteIcon((px) => {
+    // Horizontal wooden sleepers
+    for (const y of [3, 7, 11, 14]) {
+      for (let x = 2; x <= 13; x++) {
+        px(x, y, (x + y) % 3 === 0 ? '#78552e' : '#946b3c');
+        px(x, y + 1, '#593e20');
+      }
+    }
+    // Two vertical iron rails
+    for (let y = 1; y <= 15; y++) {
+      px(4, y, '#cfd5de');
+      px(5, y, '#7f8792');
+      px(10, y, '#cfd5de');
+      px(11, y, '#7f8792');
+    }
+  });
+}
+
+function drawMinecartIcon(): string {
+  return drawSpriteIcon((px) => {
+    // Outer iron tub rim & shading
+    for (let x = 2; x <= 13; x++) {
+      px(x, 5, x === 2 || x === 13 ? '#5b616a' : '#9ca3ae');
+      px(x, 6, x === 2 || x === 13 ? '#4e545d' : '#656c76');
+    }
+    for (let y = 7; y <= 10; y++) {
+      for (let x = 2; x <= 13; x++) {
+        if (x === 2 || x === 13) px(x, y, '#525860');
+        else if (x === 3 || x === 12) px(x, y, '#b5bcc7');
+        else px(x, y, y === 10 ? '#68707a' : y === 7 ? '#8c949e' : '#7b828c');
+      }
+    }
+    for (let x = 3; x <= 12; x++) px(x, 11, '#4c525b');
+    // Subtle dark interior recess
+    for (let x = 4; x <= 11; x++) px(x, 6, '#393e46');
+    // Wheels
+    px(4, 12, '#3a3f46'); px(5, 12, '#3a3f46');
+    px(10, 12, '#3a3f46'); px(11, 12, '#3a3f46');
+  });
+}
+
+function drawDoorIcon(): string {
+  return drawSpriteIcon((px) => {
+    for (let y = 1; y <= 14; y++) {
+      for (let x = 4; x <= 11; x++) {
+        if (x === 4 || x === 11 || y === 1 || y === 14) {
+          px(x, y, '#6d4b26');
+        } else if (y >= 3 && y <= 6 && (x === 6 || x === 9)) {
+          px(x, y, '#3f2e1d'); // window hole outline
+        } else if (y >= 3 && y <= 6 && x >= 6 && x <= 9) {
+          px(x, y, '#c9dde9'); // window light pane
+        } else if (y === 8 && x === 10) {
+          px(x, y, '#e6c15c'); // brass knob
+        } else if ((y === 4 || y === 12) && x === 4) {
+          px(x, y, '#585d66'); // hinge
+        } else if (y >= 9 && y <= 12 && (x === 6 || x === 9)) {
+          px(x, y, '#7f5930');
+        } else {
+          px(x, y, (x + y) % 2 === 0 ? '#b7894e' : '#aa7c44');
+        }
+      }
+    }
+  });
+}
+
+function drawIronHelmetIcon(): string {
+  return drawSpriteIcon((px) => {
+    for (let y = 3; y <= 11; y++) {
+      for (let x = 3; x <= 12; x++) {
+        if (y === 3 && (x === 3 || x === 12)) continue;
+        if (y >= 8 && x >= 5 && x <= 10) {
+          if (y === 8 && (x === 7 || x === 8)) px(x, y, '#d5dbe3'); // nose guard
+          continue;
+        }
+        const edge = y === 3 || y === 11 || x === 3 || x === 12 || (y === 7 && x >= 5 && x <= 10);
+        const hi = (y === 4 || x === 4 || x === 5) && !edge;
+        px(x, y, edge ? '#59606b' : hi ? '#f0f3f8' : '#b8c0cc');
+      }
+    }
+  });
+}
+
+function drawIronChestplateIcon(): string {
+  return drawSpriteIcon((px) => {
+    for (let y = 2; y <= 13; y++) {
+      for (let x = 2; x <= 13; x++) {
+        // Neck hole
+        if (y <= 4 && x >= 6 && x <= 9) continue;
+        // Side sleeves end at y=7
+        if (y >= 8 && (x <= 3 || x >= 12)) continue;
+        const edge =
+          y === 2 || y === 13 || x === 2 || x === 13 ||
+          (y === 7 && (x <= 3 || x >= 12)) ||
+          (y >= 8 && (x === 4 || x === 11)) ||
+          (y === 5 && x >= 6 && x <= 9) ||
+          (y <= 4 && (x === 5 || x === 10));
+        const hi = !edge && (x === 5 || x === 6 || y === 6 || y === 9);
+        px(x, y, edge ? '#555c66' : hi ? '#edf1f7' : '#b4bcc8');
+      }
+    }
+  });
+}
+
+function drawIronLeggingsIcon(): string {
+  return drawSpriteIcon((px) => {
+    for (let y = 2; y <= 13; y++) {
+      for (let x = 3; x <= 12; x++) {
+        // Gap between legs
+        if (y >= 6 && x >= 7 && x <= 8) continue;
+        const edge =
+          y === 2 || y === 13 || x === 3 || x === 12 ||
+          (y >= 6 && (x === 6 || x === 9)) ||
+          (y === 5 && x >= 7 && x <= 8);
+        const hi = !edge && (y === 3 || x === 4 || x === 10);
+        px(x, y, edge ? '#555c66' : hi ? '#edf1f7' : '#b4bcc8');
+      }
+    }
+  });
+}
+
+function drawIronBootsIcon(): string {
+  return drawSpriteIcon((px) => {
+    for (let y = 6; y <= 13; y++) {
+      for (let x = 2; x <= 13; x++) {
+        // Gap between boots
+        if (x >= 7 && x <= 8) continue;
+        // Ankle cut above toes
+        if (y <= 9 && (x === 2 || x === 13)) continue;
+        const edge =
+          y === 13 || y === 6 ||
+          (x === 6 || x === 9) ||
+          (y >= 10 && (x === 2 || x === 13)) ||
+          (y <= 9 && (x === 3 || x === 12)) ||
+          (y === 9 && (x === 2 || x === 13));
+        const hi = !edge && (y === 7 || y === 11 || x === 4 || x === 11);
+        px(x, y, edge ? '#555c66' : hi ? '#edf1f7' : '#b4bcc8');
+      }
+    }
+  });
+}
+
 export function createVoxelTextureAtlas(maxAnisotropy: number): VoxelTextureBundle {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;
@@ -598,6 +843,222 @@ export function createVoxelTextureAtlas(maxAnisotropy: number): VoxelTextureBund
     return rgb(186 + grain + n, 144 + (grain + n) * 0.8, 86 + (grain + n) * 0.55);
   });
 
+  // Tile 16: Iron Ore (stone embedded with metallic tan-iron nuggets)
+  paintTile(ctx, TileIndex.IronOre, (px, py) => {
+    const speck = hash2D(px >> 1, py >> 1, 1601);
+    const fine = hash2D(px, py, 1602);
+    const inCluster =
+      (px >= 2 && px <= 5 && py >= 2 && py <= 5 && speck > 0.35) ||
+      (px >= 9 && px <= 13 && py >= 4 && py <= 7 && speck > 0.42) ||
+      (px >= 4 && px <= 8 && py >= 10 && py <= 13 && speck > 0.38) ||
+      (px >= 10 && px <= 13 && py >= 10 && py <= 12 && speck > 0.52);
+    if (inCluster && fine > 0.16) {
+      const sheen = fine > 0.72 ? 26 : fine < 0.32 ? -24 : 0;
+      return rgb(198 + sheen, 162 + sheen * 0.85, 134 + sheen * 0.72);
+    }
+    const grain = (hash2D(px, py, 601) - 0.5) * 22;
+    const base = 128 + grain;
+    return rgb(base * 0.98, base * 0.99, base * 1.03);
+  });
+
+  // Tile 17: Furnace Front (unlit recessed hearth & firebox)
+  paintTile(ctx, TileIndex.FurnaceFront, (px, py) => {
+    const border = px === 0 || px === 15 || py === 0 || py === 15;
+    if (border) return rgb(86, 88, 92);
+    const inTopOpening = px >= 3 && px <= 12 && py >= 3 && py <= 7;
+    const inBottomAsh = px >= 3 && px <= 12 && py >= 10 && py <= 13;
+    if (inTopOpening || inBottomAsh) {
+      const depth = hash2D(px, py, 1702) * 14;
+      return rgb(34 + depth, 34 + depth, 38 + depth);
+    }
+    const midBar = py === 8 || py === 9;
+    const n = (hash2D(px, py, 1701) - 0.5) * 22;
+    const b = (midBar ? 112 : 126) + n;
+    return rgb(b, b, b * 1.02);
+  });
+
+  // Tile 18: Furnace Front Lit (warm amber-orange glow inside firebox)
+  paintTile(ctx, TileIndex.FurnaceFrontLit, (px, py) => {
+    const border = px === 0 || px === 15 || py === 0 || py === 15;
+    if (border) return rgb(86, 88, 92);
+    const inFire = px >= 4 && px <= 11 && py >= 10 && py <= 13;
+    const inTopGlow = px >= 3 && px <= 12 && py >= 3 && py <= 7;
+    if (inFire) {
+      const flame = hash2D(px, py, 1802);
+      if (py >= 12 || flame > 0.62) return rgb(252, 206, 78);
+      return rgb(232, 118, 34);
+    }
+    if (inTopGlow) {
+      const depth = hash2D(px, py, 1803) * 18;
+      return rgb(68 + depth, 42 + depth * 0.5, 28 + depth * 0.3);
+    }
+    const n = (hash2D(px, py, 1701) - 0.5) * 20;
+    const b = 122 + n;
+    return rgb(b + 10, b, b - 4);
+  });
+
+  // Tile 19: Furnace Side (reinforced stone blocks)
+  paintTile(ctx, TileIndex.FurnaceSide, (px, py) => {
+    if (px === 0 || px === 15 || py === 0 || py === 15) return rgb(88, 90, 95);
+    const brick = (py % 4 === 0 || (px + Math.floor(py / 4) * 5) % 8 === 0) ? -18 : 0;
+    const n = (hash2D(px, py, 1901) - 0.5) * 20;
+    const b = 128 + brick + n;
+    return rgb(b, b, b * 1.02);
+  });
+
+  // Tile 20: Furnace Top (smooth stone cap)
+  paintTile(ctx, TileIndex.FurnaceTop, (px, py) => {
+    const rim = px === 0 || px === 15 || py === 0 || py === 15 ? -22 : 0;
+    const n = (hash2D(px, py, 2001) - 0.5) * 14;
+    const b = 142 + rim + n;
+    return rgb(b, b * 1.01, b * 1.03);
+  });
+
+  // Tile 21: Cushion Top (plush quilted crimson-coral fabric with center button)
+  paintTile(ctx, TileIndex.CushionTop, (px, py) => {
+    const seam = px === 0 || px === 15 || py === 0 || py === 15;
+    const tuftLine = (px === 7 || px === 8) && (py === 7 || py === 8);
+    const diag = Math.abs(px - 7.5) + Math.abs(py - 7.5);
+    const stitch = (px === 2 || px === 13 || py === 2 || py === 13) && (px + py) % 2 === 0;
+    if (tuftLine) return rgb(138, 42, 46);
+    if (seam) return rgb(146, 52, 54);
+    if (stitch) return rgb(228, 178, 162);
+    const puff = Math.max(-12, 16 - diag * 2.2);
+    const weave = ((px + py) % 2 === 0 ? 5 : -5) + (hash2D(px, py, 2101) - 0.5) * 10;
+    return rgb(198 + puff + weave, 72 + puff * 0.55 + weave * 0.5, 68 + puff * 0.45 + weave * 0.4);
+  });
+
+  // Tile 22: Farmland Top (dark plowed soil furrows)
+  paintTile(ctx, TileIndex.FarmlandTop, (px, py) => {
+    const furrow = py % 4 === 1 || py % 4 === 2 ? -22 : 10;
+    const n = (hash2D(px, py, 2201) - 0.5) * 18;
+    return rgb(104 + furrow + n, 68 + furrow * 0.72 + n * 0.7, 42 + furrow * 0.5 + n * 0.5);
+  });
+
+  // Tile 23: Oak Door Panel (warm vertical oak door boards with iron hinge accents)
+  paintTile(ctx, TileIndex.OakDoorPanel, (px, py) => {
+    if (px === 0 || px === 15 || py === 0 || py === 15) return rgb(92, 62, 34);
+    const board = px % 4 === 0 ? -18 : 0;
+    const n = (hash2D(px, py, 2301) - 0.5) * 12;
+    return rgb(168 + board + n, 126 + board * 0.75 + n * 0.75, 72 + board * 0.5 + n * 0.5);
+  });
+
+  // Tile 24: Coal Ore (stone speckled with crisp jet-black coal clusters)
+  paintTile(ctx, TileIndex.CoalOre, (px, py) => {
+    const speck = hash2D(px >> 1, py >> 1, 2401);
+    const fine = hash2D(px, py, 2402);
+    const inCluster =
+      (px >= 2 && px <= 5 && py >= 3 && py <= 6 && speck > 0.34) ||
+      (px >= 8 && px <= 13 && py >= 2 && py <= 5 && speck > 0.38) ||
+      (px >= 4 && px <= 9 && py >= 9 && py <= 13 && speck > 0.34) ||
+      (px >= 10 && px <= 13 && py >= 9 && py <= 12 && speck > 0.44);
+    if (inCluster && fine > 0.14) {
+      const shade = fine > 0.74 ? 22 : fine < 0.3 ? -10 : 0;
+      const b = 34 + shade;
+      return rgb(b, b + 2, b + 5);
+    }
+    const grain = (hash2D(px, py, 601) - 0.5) * 22;
+    const base = 128 + grain;
+    return rgb(base * 0.98, base * 0.99, base * 1.03);
+  });
+
+  // Tile 25: Clay (smooth cool grey-blue river clay block)
+  paintTile(ctx, TileIndex.Clay, (px, py) => {
+    const wave = Math.sin(py * 0.7 + px * 0.3) * 4;
+    const n = (hash2D(px, py, 2501) - 0.5) * 14;
+    const b = 158 + wave + n;
+    return rgb(b * 0.97, b * 1.01, b * 1.07);
+  });
+
+  // Tile 26: Sculpture (sculptable clay cube with subtle 16x16 modeling grid border)
+  paintTile(ctx, TileIndex.Sculpture, (px, py) => {
+    const rim = px === 0 || px === 15 || py === 0 || py === 15 ? -18 : 0;
+    const grid = (px % 4 === 0 || py % 4 === 0) ? -5 : 0;
+    const n = (hash2D(px, py, 2601) - 0.5) * 10;
+    const b = 166 + rim + grid + n;
+    return rgb(b * 0.96, b * 1.0, b * 1.06);
+  });
+
+  // Tile 27: White Wool (fluffy soft knit fleece)
+  paintTile(ctx, TileIndex.Wool, (px, py) => {
+    const puff = Math.sin(px * 0.85) * Math.cos(py * 0.85) * 8;
+    const n = (hash2D(px, py, 2701) - 0.5) * 16;
+    const b = 232 + puff + n;
+    return rgb(b, b * 0.985, b * 0.955);
+  });
+
+  // Tile 28: Bed Blanket (warm red quilted wool blanket)
+  paintTile(ctx, TileIndex.BedBlanket, (px, py) => {
+    const fold = px === 0 || px === 15 || py === 0 || py === 15 ? -16 : 0;
+    const stitch = (px % 4 === 0 && py % 2 === 0) ? -8 : 0;
+    const n = (hash2D(px, py, 2801) - 0.5) * 12;
+    return rgb(196 + fold + stitch + n, 52 + fold * 0.4 + n * 0.35, 48 + fold * 0.4 + n * 0.35);
+  });
+
+  // Tile 29: Bed Pillow (crisp white pillow with red blanket trim on bottom edge)
+  paintTile(ctx, TileIndex.BedPillow, (px, py) => {
+    if (py >= 11) {
+      const n = (hash2D(px, py, 2901) - 0.5) * 12;
+      return rgb(192 + n, 50 + n * 0.4, 46 + n * 0.4);
+    }
+    const edge = px === 0 || px === 15 || py === 0 ? -18 : 0;
+    const puff = Math.sin((px / 15) * Math.PI) * Math.sin((py / 11) * Math.PI) * 12;
+    const n = (hash2D(px, py, 2909) - 0.5) * 8;
+    const b = 232 + edge + puff + n;
+    return rgb(b, b * 0.99, b * 0.96);
+  });
+
+  // Tile 30: Bed Side (red blanket overhang over oak plank frame)
+  paintTile(ctx, TileIndex.BedSide, (px, py) => {
+    const n = (hash2D(px, py, 3001) - 0.5) * 12;
+    if (py <= 8) {
+      return rgb(178 + n, 46 + n * 0.35, 42 + n * 0.35);
+    }
+    const seam = py === 9 ? -22 : 0;
+    return rgb(156 + seam + n, 114 + seam + n * 0.8, 66 + seam + n * 0.6);
+  });
+
+  // Tile 31: Chest Top (warm oak planks framed in dark timber)
+  paintTile(ctx, TileIndex.ChestTop, (px, py) => {
+    const border = px === 0 || px === 15 || py === 0 || py === 15;
+    const inner = px === 1 || px === 14 || py === 1 || py === 14;
+    const n = (hash2D(px, py, 3101) - 0.5) * 14;
+    if (border) return rgb(58 + n * 0.5, 42 + n * 0.4, 24 + n * 0.3);
+    if (inner) return rgb(118 + n * 0.7, 82 + n * 0.5, 38 + n * 0.4);
+    const plank = py % 4 === 0 ? -12 : 0;
+    return rgb(166 + plank + n, 118 + plank * 0.8 + n * 0.7, 56 + plank * 0.5 + n * 0.5);
+  });
+
+  // Tile 32: Chest Side (oak panel with lid seam and dark corner trim)
+  paintTile(ctx, TileIndex.ChestSide, (px, py) => {
+    const border = px === 0 || px === 15 || py === 0 || py === 15;
+    const inner = px === 1 || px === 14 || py === 1 || py === 14;
+    const seam = py === 5;
+    const n = (hash2D(px, py, 3201) - 0.5) * 14;
+    if (border || seam) return rgb(56 + n * 0.4, 40 + n * 0.35, 22 + n * 0.3);
+    if (inner) return rgb(112 + n * 0.6, 78 + n * 0.5, 36 + n * 0.4);
+    const plank = py % 4 === 0 ? -10 : 0;
+    return rgb(156 + plank + n, 110 + plank * 0.8 + n * 0.7, 52 + plank * 0.5 + n * 0.4);
+  });
+
+  // Tile 33: Chest Front (oak chest face with dark seam & iron latch)
+  paintTile(ctx, TileIndex.ChestFront, (px, py) => {
+    // Classic raised silver-iron latch spanning lid seam
+    if (px >= 7 && px <= 8 && py >= 4 && py <= 7) {
+      if (py === 4) return rgb(228, 232, 236);
+      if (py === 7) return rgb(138, 144, 152);
+      return rgb(198, 204, 212);
+    }
+    const border = px === 0 || px === 15 || py === 0 || py === 15;
+    const inner = px === 1 || px === 14 || py === 1 || py === 14;
+    const seam = py === 5;
+    const n = (hash2D(px, py, 3301) - 0.5) * 14;
+    if (border || seam) return rgb(56 + n * 0.4, 40 + n * 0.35, 22 + n * 0.3);
+    if (inner) return rgb(116 + n * 0.6, 80 + n * 0.5, 38 + n * 0.4);
+    const plank = py % 4 === 0 ? -10 : 0;
+    return rgb(162 + plank + n, 114 + plank * 0.8 + n * 0.7, 54 + plank * 0.5 + n * 0.4);
+  });
+
   const atlasTexture = new THREE.CanvasTexture(canvas);
   atlasTexture.colorSpace = THREE.SRGBColorSpace;
   atlasTexture.magFilter = THREE.NearestFilter;
@@ -614,6 +1075,12 @@ export function createVoxelTextureAtlas(maxAnisotropy: number): VoxelTextureBund
     [ItemId.Sand]: drawIsometricBlockIcon(canvas, TileIndex.SandTop, TileIndex.SandSide, TileIndex.SandSide),
     [ItemId.Stone]: drawIsometricBlockIcon(canvas, TileIndex.Stone, TileIndex.Stone, TileIndex.Stone),
     [ItemId.StonyGrass]: drawIsometricBlockIcon(canvas, TileIndex.StonyGrassTop, TileIndex.StonyGrassSide, TileIndex.StonyGrassSide),
+    [ItemId.IronOre]: drawIsometricBlockIcon(canvas, TileIndex.IronOre, TileIndex.IronOre, TileIndex.IronOre),
+    [ItemId.CoalOre]: drawIsometricBlockIcon(canvas, TileIndex.CoalOre, TileIndex.CoalOre, TileIndex.CoalOre),
+    [ItemId.Clay]: drawIsometricBlockIcon(canvas, TileIndex.Clay, TileIndex.Clay, TileIndex.Clay),
+    [ItemId.Sculpture]: drawIsometricBlockIcon(canvas, TileIndex.Sculpture, TileIndex.Sculpture, TileIndex.Sculpture),
+    [ItemId.Wool]: drawIsometricBlockIcon(canvas, TileIndex.Wool, TileIndex.Wool, TileIndex.Wool),
+    [ItemId.Bed]: drawIsometricBlockIcon(canvas, TileIndex.BedPillow, TileIndex.BedSide, TileIndex.BedBlanket),
     [ItemId.Log]: drawIsometricBlockIcon(canvas, TileIndex.LogTop, TileIndex.LogSide, TileIndex.LogSide),
     [ItemId.Wood]: drawIsometricBlockIcon(canvas, TileIndex.WoodPlanks, TileIndex.WoodPlanks, TileIndex.WoodPlanks),
     [ItemId.Leaves]: drawIsometricBlockIcon(canvas, TileIndex.Leaves, TileIndex.Leaves, TileIndex.Leaves),
@@ -623,12 +1090,46 @@ export function createVoxelTextureAtlas(maxAnisotropy: number): VoxelTextureBund
       TileIndex.CraftingTableFront,
       TileIndex.CraftingTableSide,
     ),
+    [ItemId.Furnace]: drawIsometricBlockIcon(
+      canvas,
+      TileIndex.FurnaceTop,
+      TileIndex.FurnaceFront,
+      TileIndex.FurnaceSide,
+    ),
+    [ItemId.Chest]: drawIsometricBlockIcon(
+      canvas,
+      TileIndex.ChestTop,
+      TileIndex.ChestFront,
+      TileIndex.ChestSide,
+    ),
+    [ItemId.OakDoor]: drawDoorIcon(),
+    [ItemId.Cushion]: drawIsometricSlabIcon(canvas, TileIndex.CushionTop),
+    [ItemId.Rail]: drawRailIcon(),
+    [ItemId.Minecart]: drawMinecartIcon(),
     [ItemId.Sign]: drawSignIcon(),
     [ItemId.Stick]: drawStickIcon(),
+    [ItemId.Coal]: drawCoalIcon(),
+    [ItemId.RawIron]: drawRawIronIcon(),
+    [ItemId.IronIngot]: drawIronIngotIcon(),
+    [ItemId.Porkchop]: '/assets/aistudio/costume1_77ec6ff5.png',
+    [ItemId.CookedPorkchop]: '/assets/aistudio/costume3_0a7e688f.png',
+    [ItemId.IronHelmet]: drawIronHelmetIcon(),
+    [ItemId.IronChestplate]: drawIronChestplateIcon(),
+    [ItemId.IronLeggings]: drawIronLeggingsIcon(),
+    [ItemId.IronBoots]: drawIronBootsIcon(),
     [ItemId.WoodenPickaxe]: drawPickaxeIcon('#5b3e20', '#9b7040', '#c4965b'),
     [ItemId.StonePickaxe]: drawPickaxeIcon('#4f5358', '#8c9096', '#b8bdc4'),
+    [ItemId.WoodenAxe]: drawAxeIcon('#5b3e20', '#9b7040', '#c4965b'),
+    [ItemId.StoneAxe]: drawAxeIcon('#4f5358', '#8c9096', '#b8bdc4'),
+    [ItemId.IronAxe]: drawAxeIcon('#6b727d', '#c7cdd6', '#f2f4f8'),
     [ItemId.WoodenSword]: drawSwordIcon('#5b3e20', '#9b7040', '#c4965b'),
     [ItemId.StoneSword]: drawSwordIcon('#4f5358', '#8c9096', '#b8bdc4'),
+    [ItemId.WoodenShovel]: drawShovelIcon('#5b3e20', '#9b7040', '#c4965b'),
+    [ItemId.StoneShovel]: drawShovelIcon('#4f5358', '#8c9096', '#b8bdc4'),
+    [ItemId.IronShovel]: drawShovelIcon('#6b727d', '#c7cdd6', '#f2f4f8'),
+    [ItemId.WoodenHoe]: drawHoeIcon('#5b3e20', '#9b7040', '#c4965b'),
+    [ItemId.StoneHoe]: drawHoeIcon('#4f5358', '#8c9096', '#b8bdc4'),
+    [ItemId.IronHoe]: drawHoeIcon('#6b727d', '#c7cdd6', '#f2f4f8'),
     [ItemId.OakSlab]: drawIsometricSlabIcon(canvas, TileIndex.WoodPlanks),
     [ItemId.StoneSlab]: drawIsometricSlabIcon(canvas, TileIndex.Stone),
     [ItemId.OakStairs]: drawIsometricStairIcon(canvas, TileIndex.WoodPlanks),

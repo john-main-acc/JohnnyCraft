@@ -6,9 +6,17 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, LogIn, LogOut, RefreshCw, RotateCcw, Settings, Users, Volume2, VolumeX } from 'lucide-react';
 import { User } from 'firebase/auth';
+import { SculptureModal } from './components/SculptureModal';
 import { HomeSettingsModal } from './components/HomeSettingsModal';
 import { BlockSlotGlyph, Hotbar } from './components/Hotbar';
-import { CreativeMenuModal, InventoryModal, SignEditorModal } from './components/InventoryModal';
+import {
+  ChestModal,
+  CreativeMenuModal,
+  FurnaceModal,
+  InventoryModal,
+  SignEditorModal,
+} from './components/InventoryModal';
+import { TouchControls } from './components/TouchControls';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import {
   loadOrCreateUserProfile,
@@ -24,6 +32,7 @@ import {
 import { testConnection } from './firebase/config';
 import {
   createWorldRoom,
+  deleteSculptureEdit,
   deleteSignEdit,
   ensureDefaultWorld,
   getWorldRoom,
@@ -32,10 +41,12 @@ import {
   removePlayerPresence,
   subscribeWorldBlocks,
   subscribeWorldPlayers,
+  subscribeWorldSculptures,
   subscribeWorldSigns,
   WorldRoom,
   writeBlockEdit,
   writePlayerPresence,
+  writeSculptureEdit,
   writeSignEdit,
 } from './firebase/multiplayerService';
 import {
@@ -45,8 +56,10 @@ import {
   INVENTORY_SIZE,
   ItemId,
   MAX_HEALTH,
+  MAX_HUNGER,
   PlayMode,
 } from './voxel/constants';
+import { createDefaultSculpture } from './voxel/sculpture';
 import { HudSnapshot, JohnnyCraftEngine } from './voxel/engine';
 import { nameToSeed, sanitizeSeedName } from './voxel/noise';
 import { ItemIcons } from './voxel/textures';
@@ -71,7 +84,45 @@ const EMPTY_ICONS: ItemIcons = {
   [ItemId.StoneSlab]: '',
   [ItemId.OakStairs]: '',
   [ItemId.StoneStairs]: '',
+  [ItemId.IronOre]: '',
+  [ItemId.Furnace]: '',
+  [ItemId.OakDoor]: '',
+  [ItemId.Cushion]: '',
+  [ItemId.Rail]: '',
+  [ItemId.Minecart]: '',
+  [ItemId.RawIron]: '',
+  [ItemId.IronIngot]: '',
+  [ItemId.WoodenShovel]: '',
+  [ItemId.StoneShovel]: '',
+  [ItemId.IronShovel]: '',
+  [ItemId.WoodenHoe]: '',
+  [ItemId.StoneHoe]: '',
+  [ItemId.IronHoe]: '',
+  [ItemId.CoalOre]: '',
+  [ItemId.Coal]: '',
+  [ItemId.Clay]: '',
+  [ItemId.Sculpture]: '',
+  [ItemId.WoodenAxe]: '',
+  [ItemId.StoneAxe]: '',
+  [ItemId.IronAxe]: '',
+  [ItemId.Wool]: '',
+  [ItemId.Bed]: '',
+  [ItemId.Porkchop]: '',
+  [ItemId.CookedPorkchop]: '',
+  [ItemId.IronHelmet]: '',
+  [ItemId.IronChestplate]: '',
+  [ItemId.IronLeggings]: '',
+  [ItemId.IronBoots]: '',
+  [ItemId.Chest]: '',
 };
+
+function detectTouchMobileOrTablet(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false;
+  const mobileUa = /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle/i.test(navigator.userAgent);
+  const ipadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return (coarse && navigator.maxTouchPoints > 0) || mobileUa || ipadOs;
+}
 
 const USERNAME_STORAGE_KEY = 'johnnycraft_username';
 
@@ -112,13 +163,25 @@ const INITIAL_HUD: HudSnapshot = {
   craftGrid: Array.from({ length: 4 }, () => null),
   craftGridSize: 2,
   craftResult: null,
+  armorSlots: { helmet: null, chestplate: null, leggings: null, boots: null },
+  armorDefense: 0,
+  furnaceInput: null,
+  furnaceFuel: null,
+  furnaceOutput: null,
+  furnaceBurnRatio: 0,
+  furnaceSmeltRatio: 0,
+  chestSlots: [],
+  ridingCart: false,
   heldStack: null,
   inventoryOpen: false,
   editingSignKey: null,
   editingSignLines: ['', '', '', ''],
+  editingSculptureKey: null,
   logCount: 0,
   health: MAX_HEALTH,
   maxHealth: MAX_HEALTH,
+  hunger: MAX_HUNGER,
+  maxHunger: MAX_HUNGER,
   hurtFlash: 0,
   autoJump: true,
   biome: BiomeId.Oak,
@@ -135,6 +198,9 @@ const INITIAL_HUD: HudSnapshot = {
   isMining: false,
   swingSeq: 0,
   contextLost: false,
+  isNight: false,
+  bedMessage: '',
+  crouching: false,
 };
 
 export default function App() {
@@ -161,6 +227,17 @@ export default function App() {
   const [mpError, setMpError] = useState<string | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => detectTouchMobileOrTablet());
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(hover: none) and (pointer: coarse)');
+    const sync = () => setIsTouchDevice(detectTouchMobileOrTablet());
+    sync();
+    mq?.addEventListener?.('change', sync);
+    return () => {
+      mq?.removeEventListener?.('change', sync);
+    };
+  }, []);
 
   // Live refs so engine callbacks & presence timer always read latest world/account
   const activeWorldRef = useRef<WorldRoom | null>(null);
@@ -294,6 +371,7 @@ export default function App() {
     };
     const engine = engineRef.current;
     if (engine) {
+      engine.setMultiplayerActive(true);
       engine.setPlayMode(room.playMode);
       engine.resetWorld(room.seed);
       engine.startGame();
@@ -392,6 +470,9 @@ export default function App() {
     const unsubSigns = subscribeWorldSigns(activeWorldId, (upserts, removals) => {
       engineRef.current?.applyRemoteSignEdits(upserts, removals);
     });
+    const unsubSculptures = subscribeWorldSculptures(activeWorldId, (upserts, removals) => {
+      engineRef.current?.applyRemoteSculptureEdits(upserts, removals);
+    });
     const unsubPlayers = subscribeWorldPlayers(activeWorldId, authUid, (players) => {
       setOnlinePlayers(players);
       engineRef.current?.syncRemotePlayers(players);
@@ -437,6 +518,7 @@ export default function App() {
     const interval = window.setInterval(() => sendPresence(false), 900);
 
     const handleUnload = () => {
+      engineRef.current?.flushPendingSculptureSaves();
       void removePlayerPresence(activeWorldId, authUid);
     };
     window.addEventListener('pagehide', handleUnload);
@@ -444,8 +526,10 @@ export default function App() {
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('pagehide', handleUnload);
+      engineRef.current?.flushPendingSculptureSaves();
       unsubBlocks();
       unsubSigns();
+      unsubSculptures();
       unsubPlayers();
       void removePlayerPresence(activeWorldId, authUid);
       engineRef.current?.clearMultiplayerState();
@@ -483,6 +567,18 @@ export default function App() {
             const world = activeWorldRef.current;
             if (world && authUserRef.current) {
               void deleteSignEdit(world.id, x, y, z);
+            }
+          },
+          onLocalSculptureEdit: (x, y, z, voxelsB64, colorsB64, palette) => {
+            const world = activeWorldRef.current;
+            if (world && authUserRef.current) {
+              void writeSculptureEdit(world.id, x, y, z, voxelsB64, colorsB64, palette);
+            }
+          },
+          onLocalSculptureDelete: (x, y, z) => {
+            const world = activeWorldRef.current;
+            if (world && authUserRef.current) {
+              void deleteSculptureEdit(world.id, x, y, z);
             }
           },
         },
@@ -624,7 +720,7 @@ export default function App() {
               className="mt-3 text-sm font-medium text-white/90 sm:text-base"
               style={{ textShadow: '0 2px 12px rgba(10, 22, 38, 0.55)' }}
             >
-              Sand · Oak · Mountains
+              minecraft... but johnny
             </p>
 
             {/* Alphanumeric seed name input before starting the world */}
@@ -658,29 +754,7 @@ export default function App() {
               )}
             </form>
 
-            {/* Survival / Creative mode selector */}
-            <div className="mt-3 flex items-center gap-1 rounded-xl border border-white/20 bg-[#10161e]/72 p-1 shadow-md">
-              {(['survival', 'creative'] as const).map((m) => {
-                const active = hud.playMode === m;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => handleModeSelect(m)}
-                    aria-pressed={active}
-                    className={`rounded-lg px-4 py-1.5 text-xs font-semibold capitalize transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
-                      active
-                        ? 'bg-white text-[#10161e] shadow-sm'
-                        : 'text-white/80 hover:text-white'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={handleStartFromHome}
@@ -718,8 +792,6 @@ export default function App() {
             <span className="font-mono tabular-nums">
               {homeSeedName ? `${nameToSeed(homeSeedName)} (${homeSeedName})` : hud.seed}
             </span>
-            <span className="mx-2 text-white/45" aria-hidden="true">·</span>
-            {hud.playMode === 'survival' ? 'Survival' : 'Creative'} mode
           </p>
         </div>
       )}
@@ -743,11 +815,6 @@ export default function App() {
             <span className="text-white/30" aria-hidden="true">·</span>
             <span className="font-mono tabular-nums text-white/85 whitespace-nowrap shrink-0">
               {hud.x}, {hud.y}, {hud.z}
-            </span>
-            <span className="text-white/30" aria-hidden="true">·</span>
-            <span className="text-white/75 capitalize whitespace-nowrap shrink-0">
-              {hud.playMode}
-              {hud.flying ? ' · Flying' : ''}
             </span>
             {activeWorld && (
               <>
@@ -853,6 +920,8 @@ export default function App() {
               craftGrid={hud.craftGrid}
               craftGridSize={hud.craftGridSize}
               craftResult={hud.craftResult}
+              armorSlots={hud.armorSlots}
+              armorDefense={hud.armorDefense}
               heldStack={hud.heldStack}
               icons={icons}
               onClose={() => engineRef.current?.closeInventory()}
@@ -860,6 +929,7 @@ export default function App() {
               onClickSlot={(idx, rightClick, shiftClick) =>
                 engineRef.current?.clickInventorySlot(idx, rightClick, shiftClick)
               }
+              onClickArmorSlot={(slotKey) => engineRef.current?.clickArmorSlot(slotKey)}
               onClickCraftSlot={(idx, rightClick) =>
                 engineRef.current?.clickCraftGridSlot(idx, rightClick)
               }
@@ -885,6 +955,50 @@ export default function App() {
             />
           )}
 
+          {/* Furnace Smelting Modal */}
+          {hud.uiScreen === 'furnace' && (
+            <FurnaceModal
+              slots={hud.slots}
+              selectedSlot={hud.selectedSlot}
+              playMode={hud.playMode}
+              input={hud.furnaceInput}
+              fuel={hud.furnaceFuel}
+              output={hud.furnaceOutput}
+              burnRatio={hud.furnaceBurnRatio}
+              smeltRatio={hud.furnaceSmeltRatio}
+              heldStack={hud.heldStack}
+              icons={icons}
+              onClose={() => engineRef.current?.closeUiScreen(true)}
+              onDropHeld={() => engineRef.current?.dropHeldStack()}
+              onClickSlot={(idx, rightClick, shiftClick) =>
+                engineRef.current?.clickInventorySlot(idx, rightClick, shiftClick)
+              }
+              onClickFurnaceSlot={(slotType, rightClick, shiftClick) =>
+                engineRef.current?.clickFurnaceSlot(slotType, rightClick, shiftClick)
+              }
+            />
+          )}
+
+          {/* Chest 27-slot Storage Modal */}
+          {hud.uiScreen === 'chest' && (
+            <ChestModal
+              slots={hud.slots}
+              selectedSlot={hud.selectedSlot}
+              playMode={hud.playMode}
+              chestSlots={hud.chestSlots}
+              heldStack={hud.heldStack}
+              icons={icons}
+              onClose={() => engineRef.current?.closeUiScreen(true)}
+              onDropHeld={() => engineRef.current?.dropHeldStack()}
+              onClickSlot={(idx, rightClick, shiftClick) =>
+                engineRef.current?.clickInventorySlot(idx, rightClick, shiftClick)
+              }
+              onClickChestSlot={(idx, rightClick, shiftClick) =>
+                engineRef.current?.clickChestSlot(idx, rightClick, shiftClick)
+              }
+            />
+          )}
+
           {/* 3D Sign Editor Modal */}
           {hud.uiScreen === 'sign_editor' && hud.editingSignKey && (
             <SignEditorModal
@@ -894,6 +1008,35 @@ export default function App() {
               onSave={(lines) => engineRef.current?.saveSignText(lines)}
               onCancel={() => engineRef.current?.closeUiScreen(true)}
             />
+          )}
+
+          {/* 3D 4,096-Voxel Sculpture Modeler Modal */}
+          {hud.uiScreen === 'sculpture_editor' && hud.editingSculptureKey && (
+            <SculptureModal
+              key={hud.editingSculptureKey}
+              sculptureKey={hud.editingSculptureKey}
+              initialData={engineRef.current?.getActiveSculptureData() ?? createDefaultSculpture()}
+              onUpdate={(nextData) => {
+                if (hud.editingSculptureKey) {
+                  engineRef.current?.updateSculptureData(hud.editingSculptureKey, nextData);
+                }
+              }}
+              onClose={() => engineRef.current?.closeUiScreen(true)}
+            />
+          )}
+
+          {/* Subtle riding prompt while in a minecart */}
+          {hud.uiScreen === 'none' && hud.ridingCart && (
+            <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 -translate-x-1/2 rounded bg-black/55 px-3 py-1 text-xs font-medium text-white/90">
+              W/S drive · Shift or Space exit
+            </div>
+          )}
+
+          {/* Transient bed sleep / respawn notification */}
+          {hud.uiScreen === 'none' && hud.bedMessage && !hud.ridingCart && (
+            <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 -translate-x-1/2 rounded bg-black/60 px-3.5 py-1.5 text-xs font-medium text-white/95 shadow-md">
+              {hud.bedMessage}
+            </div>
           )}
 
           {/* Clean Minecraft-style 9-slot hotbar & Survival heart bar */}
@@ -914,6 +1057,23 @@ export default function App() {
               icons={icons}
               health={hud.health}
               maxHealth={hud.maxHealth}
+              hunger={hud.hunger}
+              maxHunger={hud.maxHunger}
+              armorDefense={hud.armorDefense}
+            />
+          )}
+
+          {/* Mobile & Tablet-exclusive virtual touch controls */}
+          {hud.uiScreen === 'none' && isTouchDevice && (
+            <TouchControls
+              crouching={hud.crouching}
+              onMoveVector={(fwd, right) => engineRef.current?.setTouchMove(fwd, right)}
+              onLookDelta={(dx, dy) => engineRef.current?.applyTouchLook(dx, dy)}
+              onJumpChange={(held) => engineRef.current?.setTouchJump(held)}
+              onToggleCrouch={() => engineRef.current?.toggleTouchCrouch()}
+              onBreakChange={(held) => engineRef.current?.setTouchBreak(held)}
+              onUseAction={() => engineRef.current?.triggerTouchUse()}
+              onOpenInventory={() => engineRef.current?.openInventoryFromTouch()}
             />
           )}
 
@@ -997,31 +1157,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Game Mode toggle */}
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-white/85">Game mode</span>
-                <div className="flex items-center gap-1 rounded-lg border border-white/12 bg-black/30 p-0.5">
-                  {(['survival', 'creative'] as const).map((m) => {
-                    const active = hud.playMode === m;
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => handleModeSelect(m)}
-                        aria-pressed={active}
-                        className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-white text-[#10161e]'
-                            : 'text-white/70 hover:text-white'
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
               {/* Auto-Jump toggle */}
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-medium text-white/85">Auto-jump</span>
@@ -1098,15 +1233,14 @@ export default function App() {
                     <span><kbd className="font-mono text-white">WASD</kbd> Move</span>
                     <span><kbd className="font-mono text-white">Mouse / Drag</kbd> Look</span>
                     <span><kbd className="font-mono text-white">Space</kbd> Jump</span>
-                    <span><kbd className="font-mono text-white">Shift</kbd> Sprint / Sneak</span>
-                    <span><kbd className="font-mono text-white">Hold Left Click</kbd> Mine</span>
-                    <span><kbd className="font-mono text-white">Right Click</kbd> Place / Use</span>
+                    <span><kbd className="font-mono text-white">Shift</kbd> Sprint</span>
+                    <span><kbd className="font-mono text-white">C</kbd> Crouch / Descend (fly)</span>
+                    <span><kbd className="font-mono text-white">Left Click</kbd> Attack / Mine</span>
+                    <span><kbd className="font-mono text-white">Right Click</kbd> Place / Use / Sleep</span>
                     <span><kbd className="font-mono text-white">1–9 / Scroll</kbd> Slot</span>
                     <span><kbd className="font-mono text-white">Q</kbd> Drop 1 / Held</span>
                     <span><kbd className="font-mono text-white">Ctrl+Q</kbd> Drop Stack</span>
-                    <span><kbd className="font-mono text-white">E</kbd> Inventory (2×2)</span>
-                    <span><kbd className="font-mono text-white">B</kbd> Creative Menu</span>
-                    <span><kbd className="font-mono text-white">F / 2× Space</kbd> Fly (Creative)</span>
+                    <span><kbd className="font-mono text-white">Tab</kbd> Inventory (2×2)</span>
                     <span><kbd className="font-mono text-white">V</kbd> Quick Planks</span>
                     <span><kbd className="font-mono text-white">R</kbd> Respawn</span>
                     <span><kbd className="font-mono text-white">P / Esc</kbd> Settings</span>
@@ -1198,7 +1332,6 @@ export default function App() {
           authBusy={authBusy}
           username={username}
           avatarColor={avatarColor}
-          playMode={hud.playMode}
           autoJump={hud.autoJump}
           soundEnabled={hud.soundEnabled}
           statusError={mpError}
@@ -1207,7 +1340,6 @@ export default function App() {
           onUsernameChange={handleUsernameChange}
           onSaveUsername={commitAccountUsername}
           onAvatarColorChange={handleAvatarColorChange}
-          onPlayModeChange={handleModeSelect}
           onAutoJumpChange={(enabled) => engineRef.current?.setAutoJump(enabled)}
           onToggleSound={() => engineRef.current?.toggleSound()}
           onClose={() => setShowHomeSettings(false)}

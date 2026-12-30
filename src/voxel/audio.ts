@@ -183,6 +183,26 @@ export class VoxelAudio {
     this.playFilteredBurst(520, 1.2, 0.09, 0.12);
   }
 
+  playDoorToggle(open: boolean): void {
+    this.playThud(open ? 180 : 250, open ? 280 : 120, 0.095, 0.12);
+    this.playFilteredBurst(open ? 680 : 520, 2.0, 0.07, 0.08);
+  }
+
+  playBounce(): void {
+    this.playThud(110, 240, 0.14, 0.12);
+    this.playFilteredBurst(380, 0.8, 0.08, 0.05);
+  }
+
+  playTill(): void {
+    this.playFilteredBurst(620 + Math.random() * 140, 1.1, 0.09, 0.11);
+    this.playThud(145, 70, 0.06, 0.08);
+  }
+
+  playCartMount(): void {
+    this.playFilteredBurst(1350, 2.4, 0.08, 0.09);
+    this.playThud(220, 160, 0.07, 0.08);
+  }
+
   dispose(): void {
     if (this.ctx) {
       this.ctx.close().catch(() => {});

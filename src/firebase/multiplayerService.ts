@@ -45,6 +45,16 @@ export interface RemoteSignEdit {
   updatedBy: string;
 }
 
+export interface RemoteSculptureEdit {
+  x: number;
+  y: number;
+  z: number;
+  voxelsB64: string;
+  colorsB64?: string;
+  palette?: string[];
+  updatedBy: string;
+}
+
 export interface RemotePlayerState {
   uid: string;
   username: string;
@@ -225,14 +235,14 @@ export async function writeBlockEdit(
   if (ry < 0 || ry >= 64 || rx < -512 || rx > 512 || rz < -512 || rz > 512) return;
 
   const key = blockDocKey(rx, ry, rz);
-  const safeMeta = Math.max(0, Math.min(5, Math.floor(meta)));
+  const safeMeta = Math.max(0, Math.min(15, Math.floor(meta)));
   const path = `worlds/${worldId}/blocks/${key}`;
   try {
     await setDoc(doc(db, 'worlds', worldId, 'blocks', key), {
       x: rx,
       y: ry,
       z: rz,
-      blockId: Math.max(0, Math.min(14, Math.floor(blockId))),
+      blockId: Math.max(0, Math.min(27, Math.floor(blockId))),
       meta: safeMeta,
       updatedBy: uid,
       updatedAt: serverTimestamp(),
@@ -292,6 +302,69 @@ export async function deleteSignEdit(
   const path = `worlds/${worldId}/signs/${key}`;
   try {
     await deleteDoc(doc(db, 'worlds', worldId, 'signs', key));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function writeSculptureEdit(
+  worldId: string,
+  x: number,
+  y: number,
+  z: number,
+  voxelsB64: string,
+  colorsB64?: string,
+  palette?: string[],
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  if (typeof voxelsB64 !== 'string' || voxelsB64.length !== 684) return;
+  if (!/^[A-Za-z0-9+/]+=$/.test(voxelsB64)) return;
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const rz = Math.round(z);
+  if (ry < 0 || ry >= 64 || rx < -512 || rx > 512 || rz < -512 || rz > 512) return;
+
+  const key = blockDocKey(rx, ry, rz);
+  const path = `worlds/${worldId}/sculptures/${key}`;
+  const payload: Record<string, unknown> = {
+    x: rx,
+    y: ry,
+    z: rz,
+    voxelsB64,
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  };
+  if (
+    typeof colorsB64 === 'string' &&
+    colorsB64.length === 5464 &&
+    /^[A-Za-z0-9+/]+==$/.test(colorsB64) &&
+    Array.isArray(palette) &&
+    palette.length >= 1 &&
+    palette.length <= 31
+  ) {
+    payload.colorsB64 = colorsB64;
+    payload.palette = palette.map((c) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : '#9aa4b2'));
+  }
+  try {
+    await setDoc(doc(db, 'worlds', worldId, 'sculptures', key), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSculptureEdit(
+  worldId: string,
+  x: number,
+  y: number,
+  z: number,
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const key = blockDocKey(x, y, z);
+  const path = `worlds/${worldId}/sculptures/${key}`;
+  try {
+    await deleteDoc(doc(db, 'worlds', worldId, 'sculptures', key));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -403,6 +476,46 @@ export function subscribeWorldSigns(
       });
       if (upserts.length > 0 || removals.length > 0) {
         onSignChanges(upserts, removals);
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export function subscribeWorldSculptures(
+  worldId: string,
+  onSculptureChanges: (
+    upserts: RemoteSculptureEdit[],
+    removals: Array<{ x: number; y: number; z: number }>,
+  ) => void,
+): () => void {
+  const path = `worlds/${worldId}/sculptures`;
+  const q = query(collection(db, 'worlds', worldId, 'sculptures'), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const upserts: RemoteSculptureEdit[] = [];
+      const removals: Array<{ x: number; y: number; z: number }> = [];
+      snapshot.docChanges().forEach((change) => {
+        const d = change.doc.data();
+        if (change.type === 'removed') {
+          removals.push({ x: Number(d.x), y: Number(d.y), z: Number(d.z) });
+        } else if (typeof d.voxelsB64 === 'string' && d.voxelsB64.length === 684) {
+          upserts.push({
+            x: Number(d.x),
+            y: Number(d.y),
+            z: Number(d.z),
+            voxelsB64: d.voxelsB64,
+            colorsB64: typeof d.colorsB64 === 'string' && d.colorsB64.length === 5464 ? d.colorsB64 : undefined,
+            palette: Array.isArray(d.palette) ? d.palette.map((c) => String(c)) : undefined,
+            updatedBy: String(d.updatedBy || ''),
+          });
+        }
+      });
+      if (upserts.length > 0 || removals.length > 0) {
+        onSculptureChanges(upserts, removals);
       }
     },
     (error) => {

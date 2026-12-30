@@ -10,6 +10,29 @@ export interface ColumnSample {
   soilDepth: number;
 }
 
+export interface LoneHouseSpec {
+  id: string;
+  wx: number;
+  baseY: number; // Interior floor level (blocks sit at baseY, plank floor at baseY - 1)
+  wz: number;
+  chestX: number;
+  chestY: number;
+  chestZ: number;
+  furnaceX: number;
+  furnaceY: number;
+  furnaceZ: number;
+  bedX: number;
+  bedY: number;
+  bedZ: number;
+  bedHeadX: number;
+  bedHeadZ: number;
+  doorX: number;
+  doorY: number;
+  doorZ: number;
+}
+
+const HOUSE_REGION_SIZE = 64;
+
 export class WorldGenerator {
   readonly seed: number;
   private readonly biomeNoise: SeededNoise2D;
@@ -20,6 +43,7 @@ export class WorldGenerator {
 
   private readonly offsetX: number;
   private readonly offsetZ: number;
+  private readonly starterHouse: LoneHouseSpec | null;
 
   constructor(seed: number) {
     this.seed = seed >>> 0;
@@ -32,6 +56,7 @@ export class WorldGenerator {
     const anchor = this.findBiomeJunctionOffset();
     this.offsetX = anchor.x;
     this.offsetZ = anchor.z;
+    this.starterHouse = this.findStarterHouse();
   }
 
   private sampleRawWeights(sx: number, sz: number): { sand: number; oak: number; mountain: number } {
@@ -135,6 +160,125 @@ export class WorldGenerator {
     return this.sampleColumn(Math.floor(worldX), Math.floor(worldZ)).biome;
   }
 
+  private makeHouseSpec(wx: number, baseY: number, wz: number): LoneHouseSpec {
+    return {
+      id: `house_${wx}_${wz}`,
+      wx,
+      baseY,
+      wz,
+      chestX: wx + 1,
+      chestY: baseY,
+      chestZ: wz + 1,
+      furnaceX: wx + 1,
+      furnaceY: baseY,
+      furnaceZ: wz,
+      bedX: wx - 1,
+      bedY: baseY,
+      bedZ: wz,
+      bedHeadX: wx - 1,
+      bedHeadZ: wz - 1,
+      doorX: wx,
+      doorY: baseY,
+      doorZ: wz + 2,
+    };
+  }
+
+  private isFlatEnoughForHouse(wx: number, wz: number, allowAnyBiome = false): number | null {
+    const center = this.sampleColumn(wx, wz);
+    if (!allowAnyBiome && center.biome === BiomeId.Sand) return null;
+    if (center.height < 14 || center.height > WORLD_HEIGHT - 12) return null;
+    let minH = center.height;
+    let maxH = center.height;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const h = this.sampleColumn(wx + dx, wz + dz).height;
+        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
+      }
+    }
+    if (maxH - minH > (allowAnyBiome ? 4 : 3)) return null;
+    return center.height + 1;
+  }
+
+  private findStarterHouse(): LoneHouseSpec | null {
+    let best: { wx: number; wz: number; baseY: number; score: number } | null = null;
+    for (let wz = -34; wz <= 34; wz += 4) {
+      for (let wx = -34; wx <= 34; wx += 4) {
+        const dist = Math.hypot(wx, wz);
+        if (dist < 16 || dist > 38) continue;
+        const baseY = this.isFlatEnoughForHouse(wx, wz, false);
+        if (baseY === null) continue;
+        const col = this.sampleColumn(wx, wz);
+        const score = (col.biome === BiomeId.Oak ? 10 : 4) - Math.abs(dist - 24) * 0.2;
+        if (!best || score > best.score) {
+          best = { wx, wz, baseY, score };
+        }
+      }
+    }
+    if (!best) {
+      for (let r = 18; r <= 34; r += 4) {
+        const baseY = this.isFlatEnoughForHouse(r, 0, true);
+        if (baseY !== null) {
+          return this.makeHouseSpec(r, baseY, 0);
+        }
+      }
+      const fallbackH = this.sampleColumn(20, 0).height + 1;
+      return this.makeHouseSpec(20, clamp(fallbackH, 14, WORLD_HEIGHT - 10), 0);
+    }
+    return this.makeHouseSpec(best.wx, best.baseY, best.wz);
+  }
+
+  private getHouseAtRegion(rx: number, rz: number): LoneHouseSpec | null {
+    // Skip starter region so we don't crowd the guaranteed starter house
+    if (Math.abs(rx) === 0 && Math.abs(rz) === 0) return null;
+    const roll = hash2D(rx * 13 + 7, rz * 17 - 3, this.seed + 5519);
+    if (roll > 0.58) return null;
+    const wx = rx * HOUSE_REGION_SIZE + 12 + Math.floor(hash2D(rx, rz, this.seed + 5623) * (HOUSE_REGION_SIZE - 24));
+    const wz = rz * HOUSE_REGION_SIZE + 12 + Math.floor(hash2D(rx, rz, this.seed + 5651) * (HOUSE_REGION_SIZE - 24));
+    if (this.starterHouse && Math.hypot(wx - this.starterHouse.wx, wz - this.starterHouse.wz) < 38) {
+      return null;
+    }
+    const baseY = this.isFlatEnoughForHouse(wx, wz, false);
+    if (baseY === null) return null;
+    return this.makeHouseSpec(wx, baseY, wz);
+  }
+
+  public getHousesOverlappingBox(minX: number, minZ: number, maxX: number, maxZ: number): LoneHouseSpec[] {
+    const out: LoneHouseSpec[] = [];
+    if (
+      this.starterHouse &&
+      this.starterHouse.wx >= minX &&
+      this.starterHouse.wx <= maxX &&
+      this.starterHouse.wz >= minZ &&
+      this.starterHouse.wz <= maxZ
+    ) {
+      out.push(this.starterHouse);
+    }
+    const rMinX = Math.floor(minX / HOUSE_REGION_SIZE);
+    const rMaxX = Math.floor(maxX / HOUSE_REGION_SIZE);
+    const rMinZ = Math.floor(minZ / HOUSE_REGION_SIZE);
+    const rMaxZ = Math.floor(maxZ / HOUSE_REGION_SIZE);
+    for (let rz = rMinZ; rz <= rMaxZ; rz++) {
+      for (let rx = rMinX; rx <= rMaxX; rx++) {
+        const h = this.getHouseAtRegion(rx, rz);
+        if (h && h.wx >= minX && h.wx <= maxX && h.wz >= minZ && h.wz <= maxZ) {
+          out.push(h);
+        }
+      }
+    }
+    return out;
+  }
+
+  public getLoneHousesInChunk(cx: number, cz: number): LoneHouseSpec[] {
+    const baseX = cx * CHUNK_SIZE;
+    const baseZ = cz * CHUNK_SIZE;
+    return this.getHousesOverlappingBox(baseX, baseZ, baseX + CHUNK_SIZE - 1, baseZ + CHUNK_SIZE - 1);
+  }
+
+  public getStarterHouse(): LoneHouseSpec | null {
+    return this.starterHouse;
+  }
+
   private getCellTreeCoords(cellX: number, cellZ: number): { wx: number; wz: number } {
     const wx = cellX * 7 + 1 + Math.floor(hash2D(cellX, cellZ, this.seed + 3019) * 5);
     const wz = cellZ * 7 + 1 + Math.floor(hash2D(cellX, cellZ, this.seed + 3041) * 5);
@@ -154,6 +298,14 @@ export class WorldGenerator {
 
     const { wx, wz } = this.getCellTreeCoords(cellX, cellZ);
     if (wx * wx + wz * wz < 25) return null;
+
+    // Keep trees well clear of lone house footprints
+    const nearHouses = this.getHousesOverlappingBox(wx - 7, wz - 7, wx + 7, wz + 7);
+    for (const house of nearHouses) {
+      if (Math.abs(wx - house.wx) <= 6 && Math.abs(wz - house.wz) <= 6) {
+        return null;
+      }
+    }
 
     const col = this.sampleColumn(wx, wz);
     if (col.biome !== BiomeId.Oak || col.soilDepth < 2) return null;
@@ -254,9 +406,42 @@ export class WorldGenerator {
         const stoneTop = Math.max(0, col.height - col.soilDepth);
         const columnOffset = colIdx * WORLD_HEIGHT;
 
+        const clayPatchSeed = hash2D(Math.floor(wx / 5), Math.floor(wz / 5), this.seed + 9157);
+        const hasClayPatch =
+          (col.biome === BiomeId.Sand || col.height <= 31) &&
+          col.height >= 14 &&
+          clayPatchSeed < 0.14 &&
+          hash2D(wx * 3 + 5, wz * 3 - 7, this.seed + 9203) < 0.72;
+
         for (let y = 0; y <= col.height; y++) {
           if (y === 0 || y <= stoneTop) {
-            voxels[columnOffset + y] = BlockId.Stone;
+            let oreBlock = BlockId.Stone;
+            if (y >= 4 && y < col.height) {
+              // Deterministic small coal ore veins (2x2x2 tight clusters, ~3.7% per stone block)
+              const cvx = Math.floor(wx / 2);
+              const cvy = Math.floor(y / 2);
+              const cvz = Math.floor(wz / 2);
+              const coalSeed = hash2D(cvx * 37 + cvy * 19, cvz * 23 - cvy * 11, this.seed + 8111);
+              if (coalSeed < 0.103) {
+                const sub = hash2D(wx * 13 + y * 5, wz * 7 - y * 3, this.seed + 8291);
+                if (sub < 0.42) oreBlock = BlockId.CoalOre;
+              }
+              // Deterministic small iron ore veins (2x2x2 tight clusters, y=4..48)
+              if (oreBlock === BlockId.Stone && y <= 48) {
+                const vx = Math.floor(wx / 2);
+                const vy = Math.floor(y / 2);
+                const vz = Math.floor(wz / 2);
+                const veinSeed = hash2D(vx * 31 + vy * 17, vz * 29 - vy * 13, this.seed + 7123);
+                const oreBias = col.biome === BiomeId.Mountains ? 0.044 : 0.032;
+                if (veinSeed < oreBias) {
+                  const sub = hash2D(wx * 7 + y * 3, wz * 11 - y * 5, this.seed + 7297);
+                  if (sub < 0.36) oreBlock = BlockId.IronOre;
+                }
+              }
+            }
+            voxels[columnOffset + y] = oreBlock;
+          } else if (hasClayPatch && y >= col.height - 1) {
+            voxels[columnOffset + y] = BlockId.Clay;
           } else if (col.biome === BiomeId.Sand) {
             voxels[columnOffset + y] = BlockId.Sand;
           } else if (col.biome === BiomeId.Mountains) {
@@ -307,6 +492,106 @@ export class WorldGenerator {
           this.placeBlockIfInChunk(voxels, baseX, baseZ, wx, y, wz, BlockId.Log, false);
         }
       }
+    }
+
+    // 3. Deterministic Lone Houses (5x5 outer, 3x3 interior with bed, crafting table, furnace & chest)
+    const nearbyHouses = this.getHousesOverlappingBox(
+      baseX - 5,
+      baseZ - 5,
+      baseX + CHUNK_SIZE + 5,
+      baseZ + CHUNK_SIZE + 5,
+    );
+    for (const h of nearbyHouses) {
+      const { wx, baseY, wz } = h;
+
+      // Foundation support down to natural terrain so the house never floats
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const tx = wx + dx;
+          const tz = wz + dz;
+          const colH = this.sampleColumn(tx, tz).height;
+          for (let y = Math.min(colH, baseY - 2); y <= baseY - 2; y++) {
+            this.placeBlockIfInChunk(voxels, baseX, baseZ, tx, y, tz, BlockId.Dirt, false);
+          }
+          // Floor (oak planks everywhere under walls & 3x3 interior)
+          this.placeBlockIfInChunk(voxels, baseX, baseZ, tx, baseY - 1, tz, BlockId.Wood, false);
+        }
+      }
+      // Small front doorstep
+      const stepH = this.sampleColumn(wx, wz + 3).height;
+      for (let y = Math.min(stepH, baseY - 2); y <= baseY - 2; y++) {
+        this.placeBlockIfInChunk(voxels, baseX, baseZ, wx, y, wz + 3, BlockId.Dirt, false);
+      }
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, wx, baseY - 1, wz + 3, BlockId.OakSlab, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, wx, baseY, wz + 3, BlockId.Air, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, wx, baseY + 1, wz + 3, BlockId.Air, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, wx, baseY + 2, wz + 3, BlockId.Air, false);
+
+      // Clear interior volume (3x3x3 air clearance)
+      for (let y = baseY; y <= baseY + 2; y++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, y, wz + dz, BlockId.Air, false);
+          }
+        }
+      }
+
+      // Perimeter walls (log corner pillars, oak plank walls, small window openings at eye level)
+      for (let y = baseY; y <= baseY + 2; y++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const onWall = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+            if (!onWall) continue;
+            const isCorner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
+            if (isCorner) {
+              this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, y, wz + dz, BlockId.Log, false);
+            } else if (dx === 0 && dz === 2 && y <= baseY + 1) {
+              // Doorway on south (+Z) wall
+              continue;
+            } else if (y === baseY + 1 && ((dx === 0 && dz === -2) || (dz === 0 && Math.abs(dx) === 2))) {
+              // Open window panes on north, east, west walls
+              this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, y, wz + dz, BlockId.Air, false);
+            } else {
+              this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, y, wz + dz, BlockId.Wood, false);
+            }
+          }
+        }
+      }
+
+      // Gabled pitched oak roof with 1-block side overhang
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const adx = Math.abs(dx);
+          if (adx === 3) {
+            this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 3, wz + dz, BlockId.OakSlab, false);
+          } else if (adx === 2) {
+            this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 3, wz + dz, BlockId.Wood, false);
+          } else if (adx === 1) {
+            this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 4, wz + dz, BlockId.Wood, false);
+            // Fill gable end triangle on north/south wall
+            if (Math.abs(dz) === 2) {
+              this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 3, wz + dz, BlockId.Wood, false);
+            }
+          } else {
+            this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 5, wz + dz, BlockId.Log, false);
+            if (Math.abs(dz) === 2) {
+              this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 3, wz + dz, BlockId.Wood, false);
+              this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + dx, baseY + 4, wz + dz, BlockId.Wood, false);
+            }
+          }
+        }
+      }
+
+      // Oak Door at south entrance
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, h.doorX, h.doorY, h.doorZ, BlockId.OakDoor, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, h.doorX, h.doorY + 1, h.doorZ, BlockId.OakDoorTop, false);
+
+      // Required interior furnishings inside the 3x3 room: Bed, Crafting Table, Furnace, Chest
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, h.bedX, h.bedY, h.bedZ, BlockId.Bed, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, h.bedHeadX, h.bedY, h.bedHeadZ, BlockId.BedHead, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, wx + 1, baseY, wz - 1, BlockId.CraftingTable, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, h.furnaceX, h.furnaceY, h.furnaceZ, BlockId.Furnace, false);
+      this.placeBlockIfInChunk(voxels, baseX, baseZ, h.chestX, h.chestY, h.chestZ, BlockId.Chest, false);
     }
 
     return { voxels, biomes, heights };

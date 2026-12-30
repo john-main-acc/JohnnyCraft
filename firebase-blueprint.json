@@ -169,6 +169,48 @@
       },
       "required": ["x", "y", "z", "lines", "yaw", "wallMounted", "updatedBy", "updatedAt"]
     },
+    "WorldSculpture": {
+      "title": "WorldSculpture",
+      "description": "Persisted 16x16x16 (4,096-voxel) clay sculpture bitset inside a multiplayer world.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "voxelsB64": {
+          "type": "string",
+          "minLength": 684,
+          "maxLength": 684,
+          "pattern": "^[A-Za-z0-9+/]+=$"
+        },
+        "colorsB64": {
+          "type": "string",
+          "minLength": 5464,
+          "maxLength": 5464,
+          "pattern": "^[A-Za-z0-9+/]+==$"
+        },
+        "palette": {
+          "type": "array"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["x", "y", "z", "voxelsB64", "updatedBy", "updatedAt"]
+    },
     "WorldPlayer": {
       "title": "WorldPlayer",
       "description": "Live multiplayer player presence and avatar transform inside a world room.",
@@ -235,6 +277,10 @@
     "/worlds/{worldId}/signs/{signKey}": {
       "schema": { "$ref": "WorldSign" },
       "description": "Persisted 3D oak sign text and orientation."
+    },
+    "/worlds/{worldId}/sculptures/{sculptureKey}": {
+      "schema": { "$ref": "WorldSculpture" },
+      "description": "Persisted 16x16x16 clay sculpture bitset (512 bytes base64-encoded)."
     },
     "/worlds/{worldId}/players/{uid}": {
       "schema": { "$ref": "WorldPlayer" },

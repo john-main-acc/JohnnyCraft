@@ -1,6 +1,6 @@
 {
   "name": "JohnnyCraft",
-  "description": "A 3D voxel sandbox game built with Three.js and WebGL featuring naturally generating terrain across sand, grass, and mountain biomes, 64 blocks high from the void.",
+  "description": "minecraft... but johnny",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -104,8 +104,8 @@ service cloud.firestore {
         data.x is int && data.x >= -512 && data.x <= 512 &&
         data.y is int && data.y >= 0 && data.y < 64 &&
         data.z is int && data.z >= -512 && data.z <= 512 &&
-        data.blockId is int && data.blockId >= 0 && data.blockId <= 14 &&
-        data.meta is int && data.meta >= 0 && data.meta <= 5 &&
+        data.blockId is int && data.blockId >= 0 && data.blockId <= 28 &&
+        data.meta is int && data.meta >= 0 && data.meta <= 15 &&
         data.updatedBy == request.auth.uid &&
         data.updatedAt is timestamp;
     }
@@ -126,6 +126,27 @@ service cloud.firestore {
         data.wallMounted is bool &&
         data.updatedBy == request.auth.uid &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidWorldSculpture(data) {
+      let hasBase = data.keys().hasAll(['x', 'y', 'z', 'voxelsB64', 'updatedBy', 'updatedAt']) &&
+        data.x is int && data.x >= -512 && data.x <= 512 &&
+        data.y is int && data.y >= 0 && data.y < 64 &&
+        data.z is int && data.z >= -512 && data.z <= 512 &&
+        data.voxelsB64 is string &&
+        data.voxelsB64.size() == 684 &&
+        data.voxelsB64.matches('^[A-Za-z0-9+/]+=$') &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+      let isLegacy = data.keys().hasOnly(['x', 'y', 'z', 'voxelsB64', 'updatedBy', 'updatedAt']);
+      let isColored = data.keys().hasOnly(['x', 'y', 'z', 'voxelsB64', 'colorsB64', 'palette', 'updatedBy', 'updatedAt']) &&
+        data.colorsB64 is string &&
+        data.colorsB64.size() == 5464 &&
+        data.colorsB64.matches('^[A-Za-z0-9+/]+==$') &&
+        data.palette is list &&
+        data.palette.size() >= 1 &&
+        data.palette.size() <= 31;
+      return hasBase && (isLegacy || isColored);
     }
 
     function isValidWorldPlayer(data, pathUid) {
@@ -267,6 +288,35 @@ service cloud.firestore {
         allow delete: if isVerifiedSignedIn() &&
           isValidWorldId(worldId) &&
           isValidBlockKey(signKey) &&
+          canAccessWorld(worldId);
+      }
+
+      // /worlds/{worldId}/sculptures/{sculptureKey} — Persisted 16x16x16 clay sculptures
+      match /sculptures/{sculptureKey} {
+        allow get: if isSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(sculptureKey) &&
+          canAccessWorld(worldId);
+        allow list: if isSignedIn() && canAccessWorld(worldId);
+        allow create: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(sculptureKey) &&
+          isValidWorldSculpture(incoming()) &&
+          incoming().updatedAt == request.time &&
+          canAccessWorld(worldId);
+        allow update: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(sculptureKey) &&
+          isValidWorldSculpture(incoming()) &&
+          incoming().x == existing().x &&
+          incoming().y == existing().y &&
+          incoming().z == existing().z &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['voxelsB64', 'colorsB64', 'palette', 'updatedBy', 'updatedAt']) &&
+          canAccessWorld(worldId);
+        allow delete: if isVerifiedSignedIn() &&
+          isValidWorldId(worldId) &&
+          isValidBlockKey(sculptureKey) &&
           canAccessWorld(worldId);
       }
 

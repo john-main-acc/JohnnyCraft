@@ -1,10 +1,38 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VoxelAudio } from './audio';
-import { buildChunkGeometry, buildItemBlockGeometry, getSlabBounds } from './chunkMesher';
-import { RemoteBlockEdit, RemotePlayerState, RemoteSignEdit } from '../firebase/multiplayerService';
+import {
+  BED_HEIGHT,
+  buildChunkGeometry,
+  buildItemBlockGeometry,
+  CUSHION_HEIGHT,
+  getBedOffset,
+  getDoorBounds,
+  getSlabBounds,
+} from './chunkMesher';
+import { MobManager } from './mobs';
+import {
+  buildSculptureGeometry,
+  cloneSculptureState,
+  createDefaultSculpture,
+  createSculptureMaterial,
+  decodeSculpturePayload,
+  deserializeSculpture,
+  encodeSculptureB64,
+  encodeSculptureColorsB64,
+  isDefaultSculpture,
+  SculptureState,
+  serializeSculpture,
+} from './sculpture';
+import {
+  RemoteBlockEdit,
+  RemotePlayerState,
+  RemoteSculptureEdit,
+  RemoteSignEdit,
+} from '../firebase/multiplayerService';
 import { RemotePlayerRenderer } from './remotePlayers';
 import {
+  ArmorSlotKey,
   BASE_FOV,
   BIOME_LABELS,
   BiomeId,
@@ -19,6 +47,8 @@ import {
   HOTBAR_SIZE,
   INVENTORY_SIZE,
   InventorySlot,
+  isBedBlock,
+  isDoorBlock,
   isSlabBlock,
   isStairBlock,
   ITEM_DEFS,
@@ -27,6 +57,7 @@ import {
   makeSlot,
   MAX_CHUNKS_PER_FRAME,
   MAX_HEALTH,
+  MAX_HUNGER,
   PLAYER_EYE_HEIGHT,
   PLAYER_HALF_WIDTH,
   PLAYER_HEIGHT,
@@ -40,7 +71,13 @@ import {
   WORLD_HEIGHT,
   Y_COORDINATE_OFFSET,
 } from './constants';
-import { CRAFTING_RECIPES, matchCraftingRecipe } from './crafting';
+import {
+  CRAFTING_RECIPES,
+  FURNACE_SMELT_SECONDS,
+  getFuelBurnSeconds,
+  getSmeltResult,
+  matchCraftingRecipe,
+} from './crafting';
 import {
   createSignMesh,
   disposeSignMesh,
@@ -52,7 +89,15 @@ import { createVoxelTextureAtlas, ItemIcons, VoxelTextureBundle } from './textur
 import { WorldGenerator, voxelIndex } from './worldGen';
 
 export type GameMode = 'menu' | 'playing' | 'paused';
-export type UiScreen = 'none' | 'inventory' | 'crafting_table' | 'creative_menu' | 'sign_editor';
+export type UiScreen =
+  | 'none'
+  | 'inventory'
+  | 'crafting_table'
+  | 'creative_menu'
+  | 'sign_editor'
+  | 'furnace'
+  | 'chest'
+  | 'sculpture_editor';
 
 export interface HudSnapshot {
   mode: GameMode;
@@ -65,13 +110,23 @@ export interface HudSnapshot {
   craftGrid: Array<InventorySlot | null>; // length 4 (2x2) or 9 (3x3)
   craftGridSize: 2 | 3;
   craftResult: InventorySlot | null;
+  furnaceInput: InventorySlot | null;
+  furnaceFuel: InventorySlot | null;
+  furnaceOutput: InventorySlot | null;
+  furnaceBurnRatio: number;
+  furnaceSmeltRatio: number;
+  chestSlots: Array<InventorySlot | null>;
+  ridingCart: boolean;
   heldStack: InventorySlot | null;
   inventoryOpen: boolean;
   editingSignKey: string | null;
   editingSignLines: [string, string, string, string];
+  editingSculptureKey: string | null;
   logCount: number;
   health: number;
   maxHealth: number;
+  hunger: number;
+  maxHunger: number;
   hurtFlash: number;
   autoJump: boolean;
   biome: BiomeId;
@@ -88,6 +143,11 @@ export interface HudSnapshot {
   isMining: boolean;
   swingSeq: number;
   contextLost: boolean;
+  isNight: boolean;
+  bedMessage: string;
+  crouching: boolean;
+  armorSlots: Record<ArmorSlotKey, InventorySlot | null>;
+  armorDefense: number;
 }
 
 export interface EngineCallbacks {
@@ -103,6 +163,15 @@ export interface EngineCallbacks {
     wallMounted: boolean,
   ) => void;
   onLocalSignDelete?: (x: number, y: number, z: number) => void;
+  onLocalSculptureEdit?: (
+    x: number,
+    y: number,
+    z: number,
+    voxelsB64: string,
+    colorsB64: string,
+    palette: string[],
+  ) => void;
+  onLocalSculptureDelete?: (x: number, y: number, z: number) => void;
 }
 
 interface ChunkData {
@@ -146,6 +215,7 @@ interface DroppedItem {
   itemId: ItemId;
   count: number;
   durability?: number;
+  sculptureData?: string;
   x: number;
   y: number;
   z: number;
@@ -157,6 +227,42 @@ interface DroppedItem {
   mesh: THREE.Mesh;
 }
 
+interface FurnaceState {
+  wx: number;
+  wy: number;
+  wz: number;
+  input: InventorySlot | null;
+  fuel: InventorySlot | null;
+  output: InventorySlot | null;
+  burnTime: number;
+  maxBurnTime: number;
+  smeltProgress: number;
+  lit: boolean;
+}
+
+interface MinecartEntity {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  group: THREE.Group;
+}
+
+function hasMetaBlock(blockId: BlockId): boolean {
+  return (
+    isSlabBlock(blockId) ||
+    isStairBlock(blockId) ||
+    isDoorBlock(blockId) ||
+    isBedBlock(blockId) ||
+    blockId === BlockId.Furnace ||
+    blockId === BlockId.Chest ||
+    blockId === BlockId.Rail
+  );
+}
+
 // Pre-allocated math helpers (zero GC inside animation loop)
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -165,6 +271,9 @@ const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+const _tmpColorC = new THREE.Color();
 
 const MAX_PARTICLES = 96;
 const MAX_DROPPED_ITEMS = 64;
@@ -173,6 +282,17 @@ const DROPPED_ITEM_MAX_AGE = 120;
 const CLOUD_COUNT = 54;
 const SKY_HORIZON_HEX = 0xc3ddf6;
 const SKY_ZENITH_HEX = 0x4586dc;
+const SKY_VOID_HEX = 0x283448;
+const NIGHT_HORIZON_HEX = 0x111a2e;
+const NIGHT_ZENITH_HEX = 0x070d1a;
+const NIGHT_VOID_HEX = 0x04070e;
+const DUSK_HORIZON_HEX = 0xe88d55;
+const DAY_CYCLE_SECONDS = 240;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 function chunkKey(cx: number, cz: number): string {
   return `${cx},${cz}`;
@@ -221,9 +341,19 @@ export class JohnnyCraftEngine {
   private readonly chunkMaterial: THREE.MeshStandardMaterial;
   private readonly worldGroup: THREE.Group;
   private readonly sunLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunGroup: THREE.Group;
+  private readonly moonGroup: THREE.Group;
+  private readonly starPoints: THREE.Points;
+  private readonly starMaterial: THREE.PointsMaterial;
   private readonly cloudsMesh: THREE.InstancedMesh;
+  private readonly cloudsMat: THREE.MeshStandardMaterial;
   private readonly skyDome: THREE.Mesh;
+  private readonly skyUniforms: {
+    uHorizon: { value: THREE.Color };
+    uZenith: { value: THREE.Color };
+    uVoid: { value: THREE.Color };
+  };
   private readonly highlightBox: THREE.LineSegments;
   private readonly crackMesh: THREE.Mesh;
   private readonly crackMaterial: THREE.MeshBasicMaterial;
@@ -237,12 +367,35 @@ export class JohnnyCraftEngine {
   private readonly signPostGeo: THREE.BoxGeometry;
   private readonly signFaceGeo: THREE.PlaneGeometry;
   private readonly signs = new Map<string, PlacedSignData>();
+  private readonly sculptureGroupRoot: THREE.Group;
+  private readonly sculptureMaterial: THREE.MeshStandardMaterial;
+  private readonly sculptures = new Map<string, SculptureState>();
+  private readonly sculptureMeshes = new Map<string, THREE.Mesh>();
+  private activeSculptureKey: string | null = null;
+  private readonly dirtySculptureKeys = new Set<string>();
+  private sculptureFlushTimer: number | null = null;
+  private isMultiplayer = false;
+  private readonly furnaces = new Map<string, FurnaceState>();
+  private activeFurnaceKey: string | null = null;
+  private readonly chests = new Map<string, Array<InventorySlot | null>>();
+  private activeChestKey: string | null = null;
+  private readonly initializedHouses = new Set<string>();
+
+  // Shared 3D minecart resources
+  private readonly minecartGroupRoot: THREE.Group;
+  private readonly minecartOuterMat: THREE.MeshStandardMaterial;
+  private readonly minecartInnerMat: THREE.MeshStandardMaterial;
+  private readonly minecartWheelMat: THREE.MeshStandardMaterial;
+  private readonly minecarts: MinecartEntity[] = [];
+  private nextMinecartId = 1;
+  private ridingCartId: number | null = null;
 
   private worldGen: WorldGenerator;
   private readonly chunks = new Map<string, ChunkData>();
   private readonly blockMeta = new Map<string, number>();
   private readonly pendingBlockEdits = new Map<string, RemoteBlockEdit>();
   private readonly remotePlayers = new RemotePlayerRenderer();
+  private readonly mobs: MobManager;
   private readonly particles: Particle[] = [];
   private readonly droppedItems: DroppedItem[] = [];
   private readonly itemBlockGeos = new Map<BlockId, THREE.BufferGeometry>();
@@ -260,6 +413,12 @@ export class JohnnyCraftEngine {
   private slots: Array<InventorySlot | null> = createEmptyInventory();
   private survivalSlots: Array<InventorySlot | null> = createEmptyInventory();
   private creativeSlots: Array<InventorySlot | null> = createCreativeInventory();
+  private armorSlots: Record<ArmorSlotKey, InventorySlot | null> = {
+    helmet: null,
+    chestplate: null,
+    leggings: null,
+    boots: null,
+  };
   private craftGrid: Array<InventorySlot | null> = Array.from({ length: 4 }, () => null);
   private craftGridSize: 2 | 3 = 2;
   private heldStack: InventorySlot | null = null;
@@ -268,11 +427,31 @@ export class JohnnyCraftEngine {
   private editingSignLines: [string, string, string, string] = ['', '', '', ''];
 
   private health = MAX_HEALTH;
+  private hunger = MAX_HUNGER;
+  private hungerExhaustion = 0;
+  private hungerRegenTimer = 0;
+  private hungerStarveTimer = 0;
   private hurtFlash = 0;
   private autoJump = true;
   private autoJumpCooldown = 0;
   private flying = false;
   private lastSpaceTap = 0;
+  private crouching = false;
+  private currentEyeHeight = PLAYER_EYE_HEIGHT;
+
+  // Dedicated mobile/tablet virtual touch input state
+  private touchMoveFwd = 0;
+  private touchMoveRight = 0;
+  private touchJumpHeld = false;
+  private touchCrouchActive = false;
+  private touchBreakHeld = false;
+
+  // Day/night & bed respawn state
+  private timeOfDay = 0.12;
+  private isNightState = false;
+  private bedSpawnPoint: { x: number; y: number; z: number } | null = null;
+  private bedMessage = '';
+  private bedMessageTimer = 0;
 
   // Mining state (Survival timed mining with crack overlay + durability)
   private isMouseLeftDown = false;
@@ -373,9 +552,9 @@ export class JohnnyCraftEngine {
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, aspect, 0.1, 320);
     this.camera.rotation.order = 'YXZ';
 
-    const hemiLight = new THREE.HemisphereLight(0x9ed1ff, 0x7b6d52, 0.92);
-    hemiLight.position.set(0, 80, 0);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0x9ed1ff, 0x7b6d52, 0.92);
+    this.hemiLight.position.set(0, 80, 0);
+    this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d4, 1.85);
     this.sunLight.position.set(52, 86, 38);
@@ -394,13 +573,24 @@ export class JohnnyCraftEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.skyDome = this.createSkyDome();
+    const skyCreated = this.createSkyDome();
+    this.skyDome = skyCreated.dome;
+    this.skyUniforms = skyCreated.uniforms;
     this.scene.add(this.skyDome);
 
     this.sunGroup = this.createBlockySun();
     this.scene.add(this.sunGroup);
 
+    this.moonGroup = this.createBlockyMoon();
+    this.scene.add(this.moonGroup);
+
+    const starsCreated = this.createStars();
+    this.starPoints = starsCreated.points;
+    this.starMaterial = starsCreated.material;
+    this.scene.add(this.starPoints);
+
     this.cloudsMesh = this.createClouds();
+    this.cloudsMat = this.cloudsMesh.material as THREE.MeshStandardMaterial;
     this.scene.add(this.cloudsMesh);
 
     this.textures = createVoxelTextureAtlas(this.renderer.capabilities.getMaxAnisotropy());
@@ -419,14 +609,70 @@ export class JohnnyCraftEngine {
     // Shared 3D sign resources
     this.signGroupRoot = new THREE.Group();
     this.scene.add(this.signGroupRoot);
+    this.sculptureGroupRoot = new THREE.Group();
+    this.scene.add(this.sculptureGroupRoot);
+    this.sculptureMaterial = createSculptureMaterial();
+    this.minecartGroupRoot = new THREE.Group();
+    this.scene.add(this.minecartGroupRoot);
+    this.minecartOuterMat = new THREE.MeshStandardMaterial({
+      color: 0x8a929c,
+      roughness: 0.48,
+      metalness: 0.55,
+    });
+    this.minecartInnerMat = new THREE.MeshStandardMaterial({
+      color: 0x3d4249,
+      roughness: 0.72,
+      metalness: 0.35,
+    });
+    this.minecartWheelMat = new THREE.MeshStandardMaterial({
+      color: 0x26292e,
+      roughness: 0.65,
+      metalness: 0.6,
+    });
     this.scene.add(this.remotePlayers.root);
+    this.mobs = new MobManager(
+      {
+        getVoxel: (wx, y, wz) => this.getVoxel(wx, y, wz),
+        getBiome: (wx, wz) => this.worldGen.getBiomeAt(wx, wz),
+        onDamagePlayer: (amount, knockX, knockZ) => {
+          if (this.playMode === 'survival' && this.mode === 'playing') {
+            this.vx += knockX;
+            this.vz += knockZ;
+            if (this.onGround) {
+              this.vy = Math.max(this.vy, 3.6);
+              this.onGround = false;
+            }
+            this.applyDamage(amount);
+          }
+        },
+        onDropItem: (itemId, count, x, y, z) => {
+          this.spawnDroppedItem(
+            itemId,
+            count,
+            x,
+            y,
+            z,
+            (Math.random() - 0.5) * 1.6,
+            2.6,
+            (Math.random() - 0.5) * 1.6,
+            0.35,
+          );
+        },
+        onHitParticles: (x, y, z, r, g, b) => this.spawnMobBurst(x, y, z, r, g, b),
+        onHurtSound: () => this.audio.playHurt(),
+        onSheepSound: () => this.audio.playStep(BlockId.Wool, BiomeId.Oak),
+        onBowSound: () => this.audio.playJump(),
+      },
+      this.isSoftwareGl,
+    );
+    this.scene.add(this.mobs.root);
     this.signWoodMat = new THREE.MeshStandardMaterial({
       color: 0x9b7040,
       roughness: 0.92,
       metalness: 0.0,
     });
     this.signBoardGeo = new THREE.BoxGeometry(0.92, 0.46, 0.08);
-    this.signPostGeo = new THREE.BoxGeometry(0.11, 0.68, 0.11);
+    this.signPostGeo = new THREE.BoxGeometry(0.1, 0.5, 0.06);
     this.signFaceGeo = new THREE.PlaneGeometry(0.88, 0.42);
     this.spritePlaneGeo = new THREE.PlaneGeometry(0.38, 0.38);
 
@@ -524,17 +770,25 @@ export class JohnnyCraftEngine {
     this.tick();
   }
 
-  private createSkyDome(): THREE.Mesh {
+  private createSkyDome(): {
+    dome: THREE.Mesh;
+    uniforms: {
+      uHorizon: { value: THREE.Color };
+      uZenith: { value: THREE.Color };
+      uVoid: { value: THREE.Color };
+    };
+  } {
     const geo = new THREE.SphereGeometry(260, 24, 16);
+    const uniforms = {
+      uHorizon: { value: new THREE.Color(SKY_HORIZON_HEX) },
+      uZenith: { value: new THREE.Color(SKY_ZENITH_HEX) },
+      uVoid: { value: new THREE.Color(SKY_VOID_HEX) },
+    };
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: {
-        uHorizon: { value: new THREE.Color(SKY_HORIZON_HEX) },
-        uZenith: { value: new THREE.Color(SKY_ZENITH_HEX) },
-        uVoid: { value: new THREE.Color(0x283448) },
-      },
+      uniforms,
       vertexShader: `
         varying vec3 vWorldDir;
         void main() {
@@ -564,7 +818,7 @@ export class JohnnyCraftEngine {
     });
     const dome = new THREE.Mesh(geo, mat);
     dome.renderOrder = -10;
-    return dome;
+    return { dome, uniforms };
   }
 
   private createBlockySun(): THREE.Group {
@@ -588,6 +842,62 @@ export class JohnnyCraftEngine {
     group.add(halo);
     group.add(core);
     return group;
+  }
+
+  private createBlockyMoon(): THREE.Group {
+    const group = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.PlaneGeometry(15, 15),
+      new THREE.MeshBasicMaterial({ color: 0xe6eeff, fog: false, depthWrite: false }),
+    );
+    const halo = new THREE.Mesh(
+      new THREE.PlaneGeometry(28, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0x8fb0ef,
+        transparent: true,
+        opacity: 0.24,
+        fog: false,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    halo.position.z = -0.2;
+    group.add(halo);
+    group.add(core);
+    return group;
+  }
+
+  private createStars(): { points: THREE.Points; material: THREE.PointsMaterial } {
+    const count = 480;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      // Deterministic pseudo-random stars on upper dome
+      const h1 = Math.sin(i * 91.3458 + 1.2) * 43758.5453;
+      const h2 = Math.sin(i * 47.7123 + 3.7) * 43758.5453;
+      const h3 = Math.sin(i * 15.1937 + 7.1) * 43758.5453;
+      const u = h1 - Math.floor(h1);
+      const v = h2 - Math.floor(h2);
+      const r = 220 + (h3 - Math.floor(h3)) * 20;
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(0.05 + v * 0.95);
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({
+      color: 0xeef4ff,
+      size: 1.8,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(geo, material);
+    points.renderOrder = -9;
+    return { points, material };
   }
 
   private createClouds(): THREE.InstancedMesh {
@@ -668,6 +978,489 @@ export class JohnnyCraftEngine {
     this.signs.clear();
   }
 
+  private sculptureStorageKey(): string {
+    return `johnnycraft_sculptures_${this.worldGen.seed}`;
+  }
+
+  private saveSculpturesToLocalStorage(): void {
+    if (this.isMultiplayer) return;
+    try {
+      const payload: Record<string, string> = {};
+      for (const [key, state] of this.sculptures) {
+        payload[key] = serializeSculpture(state);
+      }
+      if (Object.keys(payload).length === 0) {
+        localStorage.removeItem(this.sculptureStorageKey());
+      } else {
+        localStorage.setItem(this.sculptureStorageKey(), JSON.stringify(payload));
+      }
+    } catch {
+      // Ignore storage quota or sandbox errors
+    }
+  }
+
+  private loadSculpturesFromLocalStorage(): void {
+    if (this.isMultiplayer) return;
+    try {
+      const raw = localStorage.getItem(this.sculptureStorageKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') return;
+      for (const [key, val] of Object.entries(parsed)) {
+        if (typeof val !== 'string') continue;
+        const decoded = deserializeSculpture(val);
+        if (decoded) {
+          this.sculptures.set(key, decoded);
+        }
+      }
+    } catch {
+      // Ignore corrupt or inaccessible storage
+    }
+  }
+
+  public setMultiplayerActive(active: boolean): void {
+    if (this.isMultiplayer && !active) {
+      this.flushPendingSculptureSaves();
+    }
+    this.isMultiplayer = active;
+  }
+
+  public flushPendingSculptureSaves(): void {
+    if (this.sculptureFlushTimer !== null) {
+      window.clearTimeout(this.sculptureFlushTimer);
+      this.sculptureFlushTimer = null;
+    }
+    if (this.dirtySculptureKeys.size === 0) return;
+    const keys = Array.from(this.dirtySculptureKeys);
+    this.dirtySculptureKeys.clear();
+    if (!this.isMultiplayer) return;
+    for (const key of keys) {
+      const state = this.sculptures.get(key);
+      if (!state) continue;
+      const parts = key.split(',').map(Number);
+      if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) continue;
+      this.callbacks.onLocalSculptureEdit?.(
+        parts[0],
+        parts[1],
+        parts[2],
+        encodeSculptureB64(state.voxels),
+        encodeSculptureColorsB64(state.voxels),
+        state.palette,
+      );
+    }
+  }
+
+  private scheduleSculptureSave(key: string): void {
+    if (!this.isMultiplayer) return;
+    this.dirtySculptureKeys.add(key);
+    if (this.sculptureFlushTimer !== null) {
+      window.clearTimeout(this.sculptureFlushTimer);
+    }
+    this.sculptureFlushTimer = window.setTimeout(() => {
+      this.flushPendingSculptureSaves();
+    }, 750);
+  }
+
+  private clearSculptures(): void {
+    if (this.sculptureFlushTimer !== null) {
+      window.clearTimeout(this.sculptureFlushTimer);
+      this.sculptureFlushTimer = null;
+    }
+    this.dirtySculptureKeys.clear();
+    for (const mesh of this.sculptureMeshes.values()) {
+      this.sculptureGroupRoot.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    this.sculptureMeshes.clear();
+    this.sculptures.clear();
+    this.activeSculptureKey = null;
+  }
+
+  private ensureSculptureMesh(
+    wx: number,
+    wy: number,
+    wz: number,
+    initial?: SculptureState,
+  ): SculptureState {
+    const key = `${wx},${wy},${wz}`;
+    let state = this.sculptures.get(key);
+    if (!state) {
+      state = initial ? cloneSculptureState(initial) : createDefaultSculpture();
+      this.sculptures.set(key, state);
+    } else if (initial) {
+      state.voxels.set(initial.voxels);
+      state.palette = [...initial.palette];
+    }
+
+    let mesh = this.sculptureMeshes.get(key);
+    const geo = buildSculptureGeometry(state, false);
+    if (mesh) {
+      mesh.geometry.dispose();
+      mesh.geometry = geo;
+    } else {
+      mesh = new THREE.Mesh(geo, this.sculptureMaterial);
+      mesh.position.set(wx, wy, wz);
+      mesh.castShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = !this.isSoftwareGl;
+      this.sculptureMeshes.set(key, mesh);
+      this.sculptureGroupRoot.add(mesh);
+    }
+    return state;
+  }
+
+  private removeSculptureAt(wx: number, wy: number, wz: number): void {
+    const key = `${wx},${wy},${wz}`;
+    this.dirtySculptureKeys.delete(key);
+    const mesh = this.sculptureMeshes.get(key);
+    if (mesh) {
+      this.sculptureGroupRoot.remove(mesh);
+      mesh.geometry.dispose();
+      this.sculptureMeshes.delete(key);
+    }
+    this.sculptures.delete(key);
+    if (this.activeSculptureKey === key) this.activeSculptureKey = null;
+  }
+
+  public getActiveSculptureData(): SculptureState | null {
+    if (!this.activeSculptureKey) return null;
+    const state = this.sculptures.get(this.activeSculptureKey);
+    return state ? cloneSculptureState(state) : null;
+  }
+
+  public openSculptureEditor(wx: number, wy: number, wz: number): void {
+    if (this.mode !== 'playing') return;
+    this.returnHeldToInventory();
+    this.returnCraftGridToInventory();
+    this.ensureSculptureMesh(wx, wy, wz);
+    this.activeSculptureKey = `${wx},${wy},${wz}`;
+    this.uiScreen = 'sculpture_editor';
+    this.keys.clear();
+    this.isDraggingLook = false;
+    this.isMouseLeftDown = false;
+    this.resetMining();
+    this.exitLock();
+    this.emitHud();
+  }
+
+  public updateSculptureData(key: string, nextData: SculptureState): void {
+    const parts = key.split(',').map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return;
+    const [wx, wy, wz] = parts;
+    this.ensureSculptureMesh(wx, wy, wz, nextData);
+    this.saveSculpturesToLocalStorage();
+    this.scheduleSculptureSave(key);
+  }
+
+  private createMinecartMesh(): THREE.Group {
+    const group = new THREE.Group();
+    // Outer iron tub walls (Minecraft-style open blocky cart)
+    const addBox = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material,
+    ) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = !this.isSoftwareGl;
+      group.add(mesh);
+    };
+    // Bottom hull + dark interior liner
+    addBox(0.84, 0.1, 0.98, 0, 0.18, 0, this.minecartOuterMat);
+    addBox(0.7, 0.04, 0.84, 0, 0.24, 0, this.minecartInnerMat);
+    // Side walls (left/right)
+    addBox(0.08, 0.42, 0.98, -0.38, 0.44, 0, this.minecartOuterMat);
+    addBox(0.08, 0.42, 0.98, 0.38, 0.44, 0, this.minecartOuterMat);
+    // Front/back walls
+    addBox(0.68, 0.42, 0.08, 0, 0.44, -0.45, this.minecartOuterMat);
+    addBox(0.68, 0.42, 0.08, 0, 0.44, 0.45, this.minecartOuterMat);
+    // Four chunky iron wheels riding on the rails
+    addBox(0.1, 0.14, 0.16, -0.31, 0.12, -0.28, this.minecartWheelMat);
+    addBox(0.1, 0.14, 0.16, 0.31, 0.12, -0.28, this.minecartWheelMat);
+    addBox(0.1, 0.14, 0.16, -0.31, 0.12, 0.28, this.minecartWheelMat);
+    addBox(0.1, 0.14, 0.16, 0.31, 0.12, 0.28, this.minecartWheelMat);
+    return group;
+  }
+
+  private disposeMinecartGroup(group: THREE.Group): void {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    });
+  }
+
+  private clearMinecarts(): void {
+    for (const cart of this.minecarts) {
+      this.minecartGroupRoot.remove(cart.group);
+      this.disposeMinecartGroup(cart.group);
+    }
+    this.minecarts.length = 0;
+    this.ridingCartId = null;
+  }
+
+  private spawnMinecart(wx: number, wy: number, wz: number, axisMeta: number): MinecartEntity {
+    const group = this.createMinecartMesh();
+    const yaw = (axisMeta & 1) === 1 ? Math.PI / 2 : 0;
+    const cart: MinecartEntity = {
+      id: this.nextMinecartId++,
+      x: wx + 0.5,
+      y: wy + 0.08,
+      z: wz + 0.5,
+      vx: 0,
+      vz: 0,
+      yaw,
+      group,
+    };
+    group.position.set(cart.x, cart.y, cart.z);
+    group.rotation.y = yaw;
+    this.minecartGroupRoot.add(group);
+    this.minecarts.push(cart);
+    return cart;
+  }
+
+  private removeMinecart(cartId: number, dropItem: boolean): void {
+    const idx = this.minecarts.findIndex((c) => c.id === cartId);
+    if (idx === -1) return;
+    const cart = this.minecarts[idx];
+    this.minecarts.splice(idx, 1);
+    this.minecartGroupRoot.remove(cart.group);
+    this.disposeMinecartGroup(cart.group);
+    if (this.ridingCartId === cartId) {
+      this.ridingCartId = null;
+    }
+    if (dropItem && this.playMode === 'survival') {
+      const leftover = this.addItemToInventory(ItemId.Minecart, 1);
+      if (leftover > 0) {
+        this.spawnDroppedItem(ItemId.Minecart, leftover, cart.x, cart.y + 0.4, cart.z, 0, 2.2, 0, 0.35);
+      }
+      this.emitHud();
+    }
+    this.audio.playBreak(BlockId.IronOre, BiomeId.Oak);
+  }
+
+  private raycastMinecart(): MinecartEntity | null {
+    if (this.minecarts.length === 0) return null;
+    _rayOrigin.copy(this.camera.position);
+    this.camera.getWorldDirection(_rayDir).normalize();
+    let best: MinecartEntity | null = null;
+    let bestT = PLAYER_REACH;
+
+    for (const cart of this.minecarts) {
+      if (cart.id === this.ridingCartId) continue;
+      // Slab ray-vs-AABB intersection against cart body
+      const minX = cart.x - 0.48;
+      const maxX = cart.x + 0.48;
+      const minY = cart.y;
+      const maxY = cart.y + 0.72;
+      const minZ = cart.z - 0.48;
+      const maxZ = cart.z + 0.48;
+
+      let tMin = 0;
+      let tMax = bestT;
+      const checkAxis = (orig: number, dir: number, lo: number, hi: number): boolean => {
+        if (Math.abs(dir) < 1e-6) return orig >= lo && orig <= hi;
+        let t1 = (lo - orig) / dir;
+        let t2 = (hi - orig) / dir;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        tMin = Math.max(tMin, t1);
+        tMax = Math.min(tMax, t2);
+        return tMin <= tMax;
+      };
+
+      if (
+        checkAxis(_rayOrigin.x, _rayDir.x, minX, maxX) &&
+        checkAxis(_rayOrigin.y, _rayDir.y, minY, maxY) &&
+        checkAxis(_rayOrigin.z, _rayDir.z, minZ, maxZ) &&
+        tMin < bestT
+      ) {
+        bestT = tMin;
+        best = cart;
+      }
+    }
+    return best;
+  }
+
+  private updateMinecarts(dt: number): void {
+    for (const cart of this.minecarts) {
+      const bx = Math.floor(cart.x);
+      const by = Math.floor(cart.y + 0.05);
+      const bz = Math.floor(cart.z);
+      const railHere = this.getVoxel(bx, by, bz) === BlockId.Rail;
+
+      if (!railHere) {
+        cart.vx = THREE.MathUtils.damp(cart.vx, 0, 8, dt);
+        cart.vz = THREE.MathUtils.damp(cart.vz, 0, 8, dt);
+        // Settle gently onto solid surface underneath if rail was broken
+        const solidBelow = this.getVoxel(bx, by - 1, bz);
+        if (solidBelow === BlockId.Air && by > 1) {
+          cart.y -= 9.5 * dt;
+        } else {
+          cart.y = THREE.MathUtils.damp(cart.y, by + 0.02, 12, dt);
+        }
+      } else {
+        cart.y = by + 0.08;
+        const meta = this.blockMeta.get(`${bx},${by},${bz}`) ?? 0;
+        const alongX = (meta & 1) === 1;
+
+        // Gentle coasting friction when player isn't actively driving
+        if (this.ridingCartId !== cart.id) {
+          cart.vx = THREE.MathUtils.damp(cart.vx, 0, 1.8, dt);
+          cart.vz = THREE.MathUtils.damp(cart.vz, 0, 1.8, dt);
+        }
+
+        const speed = Math.hypot(cart.vx, cart.vz);
+        if (speed > 0.02) {
+          // Move along current rail axis and gently center perpendicular offset
+          if (alongX) {
+            cart.z = THREE.MathUtils.damp(cart.z, bz + 0.5, 18, dt);
+            const nextX = cart.x + cart.vx * dt;
+            const nbx = Math.floor(nextX);
+            if (nbx !== bx) {
+              const hasAhead = this.getVoxel(nbx, by, bz) === BlockId.Rail;
+              if (!hasAhead) {
+                // Check perpendicular corner rails at current tile
+                if (this.getVoxel(bx, by, bz + 1) === BlockId.Rail) {
+                  cart.vz = Math.abs(cart.vx);
+                  cart.vx = 0;
+                  cart.yaw = 0;
+                } else if (this.getVoxel(bx, by, bz - 1) === BlockId.Rail) {
+                  cart.vz = -Math.abs(cart.vx);
+                  cart.vx = 0;
+                  cart.yaw = 0;
+                } else {
+                  cart.x = bx + 0.5 + Math.sign(cart.vx) * 0.3;
+                  cart.vx = 0;
+                }
+              } else {
+                cart.x = nextX;
+              }
+            } else {
+              cart.x = nextX;
+            }
+            if (Math.abs(cart.vx) > 0.05) cart.yaw = Math.PI / 2;
+          } else {
+            cart.x = THREE.MathUtils.damp(cart.x, bx + 0.5, 18, dt);
+            const nextZ = cart.z + cart.vz * dt;
+            const nbz = Math.floor(nextZ);
+            if (nbz !== bz) {
+              const hasAhead = this.getVoxel(bx, by, nbz) === BlockId.Rail;
+              if (!hasAhead) {
+                if (this.getVoxel(bx + 1, by, bz) === BlockId.Rail) {
+                  cart.vx = Math.abs(cart.vz);
+                  cart.vz = 0;
+                  cart.yaw = Math.PI / 2;
+                } else if (this.getVoxel(bx - 1, by, bz) === BlockId.Rail) {
+                  cart.vx = -Math.abs(cart.vz);
+                  cart.vz = 0;
+                  cart.yaw = Math.PI / 2;
+                } else {
+                  cart.z = bz + 0.5 + Math.sign(cart.vz) * 0.3;
+                  cart.vz = 0;
+                }
+              } else {
+                cart.z = nextZ;
+              }
+            } else {
+              cart.z = nextZ;
+            }
+            if (Math.abs(cart.vz) > 0.05) cart.yaw = 0;
+          }
+        }
+      }
+
+      cart.group.position.set(cart.x, cart.y, cart.z);
+      cart.group.rotation.y = THREE.MathUtils.damp(cart.group.rotation.y, cart.yaw, 14, dt);
+    }
+  }
+
+  private getOrCreateFurnace(wx: number, wy: number, wz: number): FurnaceState {
+    const key = `${wx},${wy},${wz}`;
+    let st = this.furnaces.get(key);
+    if (!st) {
+      st = {
+        wx,
+        wy,
+        wz,
+        input: null,
+        fuel: null,
+        output: null,
+        burnTime: 0,
+        maxBurnTime: 0,
+        smeltProgress: 0,
+        lit: false,
+      };
+      this.furnaces.set(key, st);
+    }
+    return st;
+  }
+
+  private updateFurnaces(dt: number): void {
+    for (const [key, st] of this.furnaces) {
+      if (this.getVoxel(st.wx, st.wy, st.wz) !== BlockId.Furnace) {
+        continue;
+      }
+
+      const wasLit = st.burnTime > 0;
+      const resultId = st.input ? getSmeltResult(st.input.itemId) : null;
+      const canOutput =
+        resultId !== null &&
+        (!st.output ||
+          (st.output.itemId === resultId && st.output.count < ITEM_DEFS[resultId].maxStack));
+
+      if (st.burnTime > 0) {
+        st.burnTime = Math.max(0, st.burnTime - dt);
+      }
+
+      // Consume 1 unit of fuel only when actively smelting something valid
+      if (st.burnTime <= 0 && canOutput && st.fuel && st.fuel.count > 0) {
+        const fuelSecs = getFuelBurnSeconds(st.fuel.itemId);
+        if (fuelSecs > 0) {
+          st.burnTime = fuelSecs;
+          st.maxBurnTime = fuelSecs;
+          st.fuel.count -= 1;
+          if (st.fuel.count <= 0) st.fuel = null;
+        }
+      }
+
+      if (st.burnTime > 0 && canOutput && st.input && resultId !== null) {
+        st.smeltProgress += dt / FURNACE_SMELT_SECONDS;
+        if (st.smeltProgress >= 1) {
+          st.smeltProgress = 0;
+          st.input.count -= 1;
+          if (st.input.count <= 0) st.input = null;
+          if (!st.output) {
+            st.output = makeSlot(resultId, 1);
+          } else {
+            st.output.count += 1;
+          }
+        }
+      } else {
+        st.smeltProgress = Math.max(0, st.smeltProgress - dt * 1.4);
+      }
+
+      const isLit = st.burnTime > 0;
+      if (isLit !== wasLit || isLit !== st.lit) {
+        st.lit = isLit;
+        const baseMeta = (this.blockMeta.get(key) ?? 0) & 3;
+        const nextMeta = isLit ? baseMeta | 4 : baseMeta;
+        this.blockMeta.set(key, nextMeta);
+        const cx = Math.floor(st.wx / CHUNK_SIZE);
+        const cz = Math.floor(st.wz / CHUNK_SIZE);
+        this.markDirtyAndRebuild(cx, cz);
+        this.callbacks.onLocalBlockEdit?.(st.wx, st.wy, st.wz, BlockId.Furnace, nextMeta);
+      }
+    }
+  }
+
   private clearDroppedItems(): void {
     for (const item of this.droppedItems) {
       this.scene.remove(item.mesh);
@@ -677,7 +1470,11 @@ export class JohnnyCraftEngine {
 
   private createDroppedMesh(itemId: ItemId): THREE.Mesh {
     const def = ITEM_DEFS[itemId];
-    if (def.placeBlockId !== undefined && def.placeBlockId !== BlockId.Sign) {
+    if (
+      def.placeBlockId !== undefined &&
+      def.placeBlockId !== BlockId.Sign &&
+      def.placeBlockId !== BlockId.OakDoor
+    ) {
       let geo = this.itemBlockGeos.get(def.placeBlockId);
       if (!geo) {
         geo = buildItemBlockGeometry(def.placeBlockId, DROPPED_ITEM_SIZE);
@@ -691,16 +1488,18 @@ export class JohnnyCraftEngine {
     let mat = this.itemSpriteMats.get(itemId);
     if (!mat) {
       const img = new Image();
-      img.src = this.textures.icons[itemId];
       const tex = new THREE.Texture(img);
       img.onload = () => {
         tex.needsUpdate = true;
       };
+      img.src = this.textures.icons[itemId];
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
       tex.generateMipmaps = false;
-      tex.needsUpdate = true;
+      if (img.complete && img.naturalWidth > 0) {
+        tex.needsUpdate = true;
+      }
 
       mat = new THREE.MeshBasicMaterial({
         map: tex,
@@ -724,6 +1523,7 @@ export class JohnnyCraftEngine {
     vz: number,
     pickupDelay = 1.1,
     durability?: number,
+    sculptureData?: string,
   ): void {
     if (count <= 0) return;
     if (this.droppedItems.length >= MAX_DROPPED_ITEMS) {
@@ -734,12 +1534,13 @@ export class JohnnyCraftEngine {
     mesh.position.set(x, y, z);
     this.scene.add(mesh);
 
-    const maxStack = ITEM_DEFS[itemId].maxStack;
+    const maxStack = sculptureData ? 1 : ITEM_DEFS[itemId].maxStack;
     this.droppedItems.push({
       id: this.nextDroppedItemId++,
       itemId,
       count: Math.min(count, maxStack),
       durability,
+      sculptureData,
       x,
       y,
       z,
@@ -752,7 +1553,12 @@ export class JohnnyCraftEngine {
     });
   }
 
-  private tossItemFromPlayer(itemId: ItemId, count: number, durability?: number): void {
+  private tossItemFromPlayer(
+    itemId: ItemId,
+    count: number,
+    durability?: number,
+    sculptureData?: string,
+  ): void {
     if (count <= 0) return;
     this.camera.getWorldDirection(_rayDir).normalize();
     const spawnX = this.px + _rayDir.x * 0.55;
@@ -772,6 +1578,7 @@ export class JohnnyCraftEngine {
       _rayDir.z * speed + this.vz * 0.35 + spreadZ,
       1.15,
       durability,
+      sculptureData,
     );
   }
 
@@ -847,7 +1654,12 @@ export class JohnnyCraftEngine {
               this.droppedItems.splice(i, 1);
               continue;
             }
-            const leftover = this.addItemToInventory(item.itemId, item.count, item.durability);
+            const leftover = this.addItemToInventory(
+              item.itemId,
+              item.count,
+              item.durability,
+              item.sculptureData,
+            );
             if (leftover < item.count) {
               this.audio.playPickup();
               if (leftover <= 0) {
@@ -874,25 +1686,32 @@ export class JohnnyCraftEngine {
     }
   }
 
-  public addItemToInventory(itemId: ItemId, count: number, durability?: number): number {
+  public addItemToInventory(
+    itemId: ItemId,
+    count: number,
+    durability?: number,
+    sculptureData?: string,
+  ): number {
     const def = ITEM_DEFS[itemId];
     let remaining = count;
 
-    // Non-stackable tools always go to the first empty slot (hotbar first)
-    if (def.maxStack === 1) {
+    // Non-stackable tools and carved sculptures always go to their own empty slot (hotbar first)
+    if (def.maxStack === 1 || sculptureData !== undefined) {
       for (let i = 0; i < INVENTORY_SIZE && remaining > 0; i++) {
         if (!this.slots[i]) {
-          this.slots[i] = makeSlot(itemId, 1, durability);
+          const next = makeSlot(itemId, 1, durability);
+          if (sculptureData !== undefined) next.sculptureData = sculptureData;
+          this.slots[i] = next;
           remaining -= 1;
         }
       }
       return remaining;
     }
 
-    // Merge into existing matching stacks first (hotbar then backpack)
+    // Merge into existing matching plain stacks first (hotbar then backpack)
     for (let i = 0; i < INVENTORY_SIZE && remaining > 0; i++) {
       const slot = this.slots[i];
-      if (slot && slot.itemId === itemId && slot.count < def.maxStack) {
+      if (slot && slot.itemId === itemId && !slot.sculptureData && slot.count < def.maxStack) {
         const take = Math.min(remaining, def.maxStack - slot.count);
         slot.count += take;
         remaining -= take;
@@ -934,9 +1753,14 @@ export class JohnnyCraftEngine {
     if (this.playMode === 'creative' && origin?.area === 'creative') {
       return;
     }
-    const leftover = this.addItemToInventory(stack.itemId, stack.count, stack.durability);
+    const leftover = this.addItemToInventory(
+      stack.itemId,
+      stack.count,
+      stack.durability,
+      stack.sculptureData,
+    );
     if (leftover > 0) {
-      this.tossItemFromPlayer(stack.itemId, leftover, stack.durability);
+      this.tossItemFromPlayer(stack.itemId, leftover, stack.durability, stack.sculptureData);
     }
   }
 
@@ -945,9 +1769,14 @@ export class JohnnyCraftEngine {
       const slot = this.craftGrid[i];
       if (!slot) continue;
       this.craftGrid[i] = null;
-      const leftover = this.addItemToInventory(slot.itemId, slot.count, slot.durability);
+      const leftover = this.addItemToInventory(
+        slot.itemId,
+        slot.count,
+        slot.durability,
+        slot.sculptureData,
+      );
       if (leftover > 0) {
-        this.tossItemFromPlayer(slot.itemId, leftover, slot.durability);
+        this.tossItemFromPlayer(slot.itemId, leftover, slot.durability, slot.sculptureData);
       }
     }
   }
@@ -968,16 +1797,26 @@ export class JohnnyCraftEngine {
 
     this.clearChunks();
     this.clearSigns();
+    this.clearSculptures();
+    this.clearMinecarts();
+    this.furnaces.clear();
+    this.activeFurnaceKey = null;
+    this.chests.clear();
+    this.activeChestKey = null;
+    this.initializedHouses.clear();
     this.clearDroppedItems();
+    this.mobs.clear();
     this.blockMeta.clear();
     this.pendingBlockEdits.clear();
     this.remotePlayers.clear();
     this.resetMining();
     this.worldGen = new WorldGenerator(seed);
+    this.loadSculpturesFromLocalStorage();
     this.lastPlayerChunkX = Number.NaN;
     this.lastPlayerChunkZ = Number.NaN;
     this.survivalSlots = createEmptyInventory();
     this.creativeSlots = createCreativeInventory();
+    this.armorSlots = { helmet: null, chestplate: null, leggings: null, boots: null };
     this.slots = this.playMode === 'creative' ? this.creativeSlots : this.survivalSlots;
     this.craftGrid = Array.from({ length: 4 }, () => null);
     this.craftGridSize = 2;
@@ -988,8 +1827,24 @@ export class JohnnyCraftEngine {
     this.editingSignKey = null;
     this.editingSignLines = ['', '', '', ''];
     this.health = MAX_HEALTH;
+    this.hunger = MAX_HUNGER;
+    this.hungerExhaustion = 0;
+    this.hungerRegenTimer = 0;
+    this.hungerStarveTimer = 0;
     this.hurtFlash = 0;
+    this.touchMoveFwd = 0;
+    this.touchMoveRight = 0;
+    this.touchJumpHeld = false;
+    this.touchCrouchActive = false;
+    this.touchBreakHeld = false;
     this.peakFallSpeed = 0;
+    this.timeOfDay = 0.12;
+    this.isNightState = false;
+    this.bedSpawnPoint = null;
+    this.bedMessage = '';
+    this.bedMessageTimer = 0;
+    this.crouching = false;
+    this.currentEyeHeight = PLAYER_EYE_HEIGHT;
 
     const spawn = this.worldGen.findSpawnPosition();
     this.px = spawn.x;
@@ -1089,6 +1944,223 @@ export class JohnnyCraftEngine {
     this.emitHud();
   }
 
+  public openFurnace(wx: number, wy: number, wz: number): void {
+    if (this.mode !== 'playing') return;
+    this.returnHeldToInventory();
+    this.returnCraftGridToInventory();
+    this.getOrCreateFurnace(wx, wy, wz);
+    this.activeFurnaceKey = `${wx},${wy},${wz}`;
+    this.uiScreen = 'furnace';
+    this.keys.clear();
+    this.isDraggingLook = false;
+    this.isMouseLeftDown = false;
+    this.resetMining();
+    this.exitLock();
+    this.emitHud();
+  }
+
+  private getOrCreateChest(wx: number, wy: number, wz: number): Array<InventorySlot | null> {
+    const key = `${wx},${wy},${wz}`;
+    let slots = this.chests.get(key);
+    if (!slots) {
+      slots = Array.from({ length: 27 }, () => null);
+      this.chests.set(key, slots);
+    }
+    return slots;
+  }
+
+  public openChest(wx: number, wy: number, wz: number): void {
+    if (this.mode !== 'playing') return;
+    this.returnHeldToInventory();
+    this.returnCraftGridToInventory();
+    this.getOrCreateChest(wx, wy, wz);
+    this.activeChestKey = `${wx},${wy},${wz}`;
+    this.uiScreen = 'chest';
+    this.keys.clear();
+    this.touchMoveFwd = 0;
+    this.touchMoveRight = 0;
+    this.isDraggingLook = false;
+    this.isMouseLeftDown = false;
+    this.touchBreakHeld = false;
+    this.resetMining();
+    this.exitLock();
+    this.emitHud();
+  }
+
+  public clickChestSlot(index: number, rightClick: boolean, shiftClick = false): void {
+    if (!this.activeChestKey) return;
+    const chestSlots = this.chests.get(this.activeChestKey);
+    if (!chestSlots || index < 0 || index >= chestSlots.length) return;
+    const current = chestSlots[index];
+
+    if (shiftClick) {
+      if (!current) return;
+      const leftover = this.addItemToInventory(
+        current.itemId,
+        current.count,
+        current.durability,
+        current.sculptureData,
+      );
+      chestSlots[index] = leftover > 0 ? { ...current, count: leftover } : null;
+      this.emitHud();
+      return;
+    }
+
+    if (!this.heldStack) {
+      if (!current) return;
+      if (rightClick && current.count > 1) {
+        const take = Math.ceil(current.count / 2);
+        this.heldStack = { ...current, count: take };
+        current.count -= take;
+      } else {
+        this.heldStack = { ...current };
+        chestSlots[index] = null;
+      }
+      this.heldOrigin = null;
+      this.emitHud();
+      return;
+    }
+
+    const held = this.heldStack;
+    const maxStack = ITEM_DEFS[held.itemId].maxStack;
+    if (!current) {
+      if (rightClick && held.count > 1) {
+        chestSlots[index] = { ...held, count: 1 };
+        held.count -= 1;
+      } else {
+        chestSlots[index] = { ...held };
+        this.heldStack = null;
+      }
+    } else if (
+      current.itemId === held.itemId &&
+      maxStack > 1 &&
+      !current.sculptureData &&
+      !held.sculptureData &&
+      current.count < maxStack
+    ) {
+      const add = rightClick ? 1 : Math.min(held.count, maxStack - current.count);
+      current.count += add;
+      held.count -= add;
+      if (held.count <= 0) this.heldStack = null;
+    } else {
+      chestSlots[index] = { ...held };
+      this.heldStack = { ...current };
+    }
+    this.emitHud();
+  }
+
+  public clickFurnaceSlot(slotType: 'input' | 'fuel' | 'output', rightClick: boolean, shiftClick = false): void {
+    if (!this.activeFurnaceKey) return;
+    const st = this.furnaces.get(this.activeFurnaceKey);
+    if (!st) return;
+
+    const current = st[slotType];
+    if (slotType === 'output') {
+      if (!current) return;
+      if (shiftClick) {
+        const leftover = this.addItemToInventory(current.itemId, current.count, current.durability);
+        if (leftover <= 0) {
+          st.output = null;
+        } else {
+          current.count = leftover;
+        }
+        this.emitHud();
+        return;
+      }
+      if (!this.heldStack) {
+        this.heldStack = { ...current };
+        this.heldOrigin = null;
+        st.output = null;
+      } else if (
+        this.heldStack.itemId === current.itemId &&
+        ITEM_DEFS[current.itemId].maxStack > 1 &&
+        this.heldStack.count + current.count <= ITEM_DEFS[current.itemId].maxStack
+      ) {
+        this.heldStack.count += current.count;
+        st.output = null;
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (shiftClick && !this.heldStack && current) {
+      const leftover = this.addItemToInventory(current.itemId, current.count, current.durability);
+      st[slotType] = leftover > 0 ? { ...current, count: leftover } : null;
+      this.emitHud();
+      return;
+    }
+
+    if (!this.heldStack) {
+      if (!current) return;
+      const def = ITEM_DEFS[current.itemId];
+      if (rightClick && current.count > 1 && def.maxStack > 1) {
+        const take = Math.ceil(current.count / 2);
+        this.heldStack = { itemId: current.itemId, count: take };
+        this.heldOrigin = null;
+        current.count -= take;
+      } else {
+        this.heldStack = { ...current };
+        this.heldOrigin = null;
+        st[slotType] = null;
+      }
+      this.emitHud();
+      return;
+    }
+
+    const held = this.heldStack;
+    // Validate fuel slot accepts burnable items
+    if (slotType === 'fuel' && getFuelBurnSeconds(held.itemId) <= 0) {
+      return;
+    }
+
+    const heldDef = ITEM_DEFS[held.itemId];
+    if (rightClick && heldDef.maxStack > 1) {
+      if (!current) {
+        st[slotType] = { itemId: held.itemId, count: 1 };
+        held.count -= 1;
+        if (held.count <= 0) {
+          this.heldStack = null;
+          this.heldOrigin = null;
+        }
+        this.emitHud();
+        return;
+      }
+      if (current.itemId === held.itemId && current.count < heldDef.maxStack) {
+        current.count += 1;
+        held.count -= 1;
+        if (held.count <= 0) {
+          this.heldStack = null;
+          this.heldOrigin = null;
+        }
+        this.emitHud();
+        return;
+      }
+    }
+
+    if (!current) {
+      st[slotType] = held;
+      this.heldStack = null;
+      this.heldOrigin = null;
+    } else if (
+      current.itemId === held.itemId &&
+      heldDef.maxStack > 1 &&
+      current.count < heldDef.maxStack
+    ) {
+      const take = Math.min(held.count, heldDef.maxStack - current.count);
+      current.count += take;
+      held.count -= take;
+      if (held.count <= 0) {
+        this.heldStack = null;
+        this.heldOrigin = null;
+      }
+    } else {
+      st[slotType] = held;
+      this.heldStack = current;
+      this.heldOrigin = null;
+    }
+    this.emitHud();
+  }
+
   public openSignEditor(key: string): void {
     const sign = this.signs.get(key);
     if (!sign) return;
@@ -1141,6 +2213,8 @@ export class JohnnyCraftEngine {
   }
 
   public clearMultiplayerState(): void {
+    this.flushPendingSculptureSaves();
+    this.isMultiplayer = false;
     this.remotePlayers.clear();
     this.pendingBlockEdits.clear();
   }
@@ -1171,10 +2245,15 @@ export class JohnnyCraftEngine {
       }
 
       chunk.voxels[idx] = blockId;
-      if (isSlabBlock(blockId) || isStairBlock(blockId)) {
+      if (hasMetaBlock(blockId)) {
         this.blockMeta.set(k, meta);
       } else {
         this.blockMeta.delete(k);
+      }
+      if (blockId === BlockId.Sculpture) {
+        this.ensureSculptureMesh(x, y, z);
+      } else if (prevBlock === BlockId.Sculpture) {
+        this.removeSculptureAt(x, y, z);
       }
 
       dirtyChunks.add(cKey);
@@ -1238,6 +2317,29 @@ export class JohnnyCraftEngine {
     }
   }
 
+  public applyRemoteSculptureEdits(
+    upserts: RemoteSculptureEdit[],
+    removals: Array<{ x: number; y: number; z: number }>,
+  ): void {
+    for (const rem of removals) {
+      this.removeSculptureAt(rem.x, rem.y, rem.z);
+    }
+
+    for (const up of upserts) {
+      const decoded = decodeSculpturePayload(up.voxelsB64, up.colorsB64, up.palette);
+      if (!decoded) continue;
+      const k = `${up.x},${up.y},${up.z}`;
+      const cx = Math.floor(up.x / CHUNK_SIZE);
+      const cz = Math.floor(up.z / CHUNK_SIZE);
+      const chunkLoaded = this.chunks.has(chunkKey(cx, cz));
+      if (chunkLoaded || this.sculptureMeshes.has(k)) {
+        this.ensureSculptureMesh(up.x, up.y, up.z, decoded);
+      } else {
+        this.sculptures.set(k, decoded);
+      }
+    }
+  }
+
   public toggleCreativeMenu(): void {
     if (this.mode !== 'playing' || this.playMode !== 'creative') return;
     if (this.uiScreen === 'creative_menu') {
@@ -1257,7 +2359,11 @@ export class JohnnyCraftEngine {
 
   public toggleInventory(): void {
     if (this.mode !== 'playing') return;
-    if (this.uiScreen === 'inventory' || this.uiScreen === 'crafting_table') {
+    if (
+      this.uiScreen === 'inventory' ||
+      this.uiScreen === 'crafting_table' ||
+      this.uiScreen === 'furnace'
+    ) {
       this.closeUiScreen(true);
     } else if (this.uiScreen === 'none') {
       this.craftGridSize = 2;
@@ -1276,7 +2382,11 @@ export class JohnnyCraftEngine {
     if (this.uiScreen === 'none') return;
     this.returnHeldToInventory();
     this.returnCraftGridToInventory();
+    this.flushPendingSculptureSaves();
     this.editingSignKey = null;
+    this.activeFurnaceKey = null;
+    this.activeChestKey = null;
+    this.activeSculptureKey = null;
     this.uiScreen = 'none';
     if (relock && this.mode === 'playing') {
       this.requestLock();
@@ -1288,22 +2398,74 @@ export class JohnnyCraftEngine {
     this.closeUiScreen(true);
   }
 
-  public setPlayMode(nextMode: PlayMode): void {
-    if (this.playMode === nextMode) return;
-    this.returnHeldToInventory();
-    this.returnCraftGridToInventory();
-    this.playMode = nextMode;
-    if (nextMode === 'survival') {
-      this.slots = this.survivalSlots;
-      this.flying = false;
-      this.peakFallSpeed = 0;
+  public setPlayMode(_nextMode: PlayMode): void {
+    // All games & servers run in Survival mode (Survival/Creative switcher removed)
+    this.playMode = 'survival';
+    this.slots = this.survivalSlots;
+    this.flying = false;
+    this.peakFallSpeed = 0;
+    this.emitHud();
+  }
+
+  // Dedicated mobile & tablet virtual touch controls
+  public setTouchMove(forward: number, right: number): void {
+    this.touchMoveFwd = THREE.MathUtils.clamp(forward, -1, 1);
+    this.touchMoveRight = THREE.MathUtils.clamp(right, -1, 1);
+  }
+
+  public applyTouchLook(dx: number, dy: number): void {
+    if (this.mode !== 'playing' || this.uiScreen !== 'none') return;
+    const sens = 0.0052;
+    this.yaw -= dx * sens;
+    this.pitch -= dy * sens;
+    this.pitch = THREE.MathUtils.clamp(this.pitch, -Math.PI / 2 + 0.03, Math.PI / 2 - 0.03);
+  }
+
+  public setTouchJump(held: boolean): void {
+    this.touchJumpHeld = held;
+    if (held && this.mode === 'playing' && this.uiScreen === 'none') {
+      this.jumpBufferTimer = 0.14;
+    }
+  }
+
+  public toggleTouchCrouch(): void {
+    this.touchCrouchActive = !this.touchCrouchActive;
+    this.emitHud();
+  }
+
+  public setTouchBreak(held: boolean): void {
+    this.audio.unlock();
+    this.touchBreakHeld = held;
+    if (held && this.mode === 'playing' && this.uiScreen === 'none') {
+      if (this.tryAttackMob()) {
+        return;
+      }
+      const hitCart = this.raycastMinecart();
+      if (hitCart) {
+        this.removeMinecart(hitCart.id, true);
+        this.swingSeq += 1;
+        return;
+      }
+      this.swingSeq += 1;
     } else {
-      this.slots = this.creativeSlots;
-      this.health = MAX_HEALTH;
-      this.hurtFlash = 0;
       this.resetMining();
     }
-    this.emitHud();
+  }
+
+  public triggerTouchUse(): void {
+    if (this.mode !== 'playing' || this.uiScreen !== 'none') return;
+    this.audio.unlock();
+    this.handleRightClickAction();
+  }
+
+  public openInventoryFromTouch(): void {
+    if (this.mode !== 'playing') return;
+    this.audio.unlock();
+    if (this.uiScreen !== 'none') {
+      this.closeUiScreen(false);
+    } else {
+      this.toggleInventory();
+    }
   }
 
   public setAutoJump(enabled: boolean): void {
@@ -1457,7 +2619,7 @@ export class JohnnyCraftEngine {
     if (!this.heldStack) {
       if (!slot) return;
       const def = ITEM_DEFS[slot.itemId];
-      if (rightClick && slot.count > 1 && def.maxStack > 1) {
+      if (rightClick && slot.count > 1 && def.maxStack > 1 && !slot.sculptureData) {
         const take = Math.ceil(slot.count / 2);
         this.heldStack = { itemId: slot.itemId, count: take };
         this.heldOrigin = { area, index };
@@ -1473,8 +2635,9 @@ export class JohnnyCraftEngine {
 
     const held = this.heldStack;
     const heldDef = ITEM_DEFS[held.itemId];
+    const canStackHeld = heldDef.maxStack > 1 && !held.sculptureData;
 
-    if (rightClick && heldDef.maxStack > 1) {
+    if (rightClick && canStackHeld) {
       if (!slot) {
         arr[index] = { itemId: held.itemId, count: 1 };
         held.count -= 1;
@@ -1485,7 +2648,7 @@ export class JohnnyCraftEngine {
         this.emitHud();
         return;
       }
-      if (slot.itemId === held.itemId && slot.count < heldDef.maxStack) {
+      if (slot.itemId === held.itemId && !slot.sculptureData && slot.count < heldDef.maxStack) {
         slot.count += 1;
         held.count -= 1;
         if (held.count <= 0) {
@@ -1503,7 +2666,8 @@ export class JohnnyCraftEngine {
       this.heldOrigin = null;
     } else if (
       slot.itemId === held.itemId &&
-      heldDef.maxStack > 1 &&
+      canStackHeld &&
+      !slot.sculptureData &&
       slot.count < heldDef.maxStack
     ) {
       const take = Math.min(held.count, heldDef.maxStack - slot.count);
@@ -1604,10 +2768,10 @@ export class JohnnyCraftEngine {
       const start = index < HOTBAR_SIZE ? HOTBAR_SIZE : 0;
       const end = index < HOTBAR_SIZE ? INVENTORY_SIZE : HOTBAR_SIZE;
       const def = ITEM_DEFS[slot.itemId];
-      if (def.maxStack > 1) {
+      if (def.maxStack > 1 && !slot.sculptureData) {
         for (let i = start; i < end && slot.count > 0; i++) {
           const target = this.slots[i];
-          if (target && target.itemId === slot.itemId && target.count < def.maxStack) {
+          if (target && target.itemId === slot.itemId && !target.sculptureData && target.count < def.maxStack) {
             const take = Math.min(slot.count, def.maxStack - target.count);
             target.count += take;
             slot.count -= take;
@@ -1631,6 +2795,40 @@ export class JohnnyCraftEngine {
     this.handleSlotInteraction(this.slots, index, 'inv', rightClick);
   }
 
+  public clickArmorSlot(slotKey: ArmorSlotKey): void {
+    const current = this.armorSlots[slotKey];
+    const held = this.heldStack;
+    if (!held) {
+      if (!current) return;
+      this.heldStack = current;
+      this.heldOrigin = { area: 'inv', index: 0 };
+      this.armorSlots[slotKey] = null;
+      this.emitHud();
+      return;
+    }
+    const def = ITEM_DEFS[held.itemId];
+    if (def.armorSlot !== slotKey) return;
+    this.armorSlots[slotKey] = { ...held, count: 1 };
+    if (held.count > 1) {
+      held.count -= 1;
+      if (current) this.addItemToInventory(current.itemId, 1, current.durability);
+    } else {
+      this.heldStack = current;
+      this.heldOrigin = current ? { area: 'inv', index: 0 } : null;
+    }
+    this.audio.playPlace(BlockId.IronOre, BiomeId.Oak);
+    this.emitHud();
+  }
+
+  private getArmorDefense(): number {
+    let total = 0;
+    for (const k of ['helmet', 'chestplate', 'leggings', 'boots'] as const) {
+      const s = this.armorSlots[k];
+      if (s) total += ITEM_DEFS[s.itemId].armorDefense ?? 0;
+    }
+    return total;
+  }
+
   public pickCreativeItem(itemId: ItemId): void {
     if (this.playMode !== 'creative') return;
     this.heldStack = makeSlot(itemId, 1);
@@ -1643,7 +2841,7 @@ export class JohnnyCraftEngine {
     const dropped = this.heldStack;
     this.heldStack = null;
     this.heldOrigin = null;
-    this.tossItemFromPlayer(dropped.itemId, dropped.count, dropped.durability);
+    this.tossItemFromPlayer(dropped.itemId, dropped.count, dropped.durability, dropped.sculptureData);
     this.audio.playStep(BlockId.Wood, this.worldGen.getBiomeAt(this.px, this.pz));
     this.emitHud();
     return true;
@@ -1656,15 +2854,16 @@ export class JohnnyCraftEngine {
     const dropCount = this.playMode === 'creative' ? 1 : dropAll ? slot.count : 1;
     const itemId = slot.itemId;
     const durability = slot.durability;
+    const sculptureData = slot.sculptureData;
 
     if (this.playMode === 'survival') {
-      if (def.maxStack === 1 || dropCount >= slot.count) {
+      if (def.maxStack === 1 || sculptureData !== undefined || dropCount >= slot.count) {
         this.slots[this.selectedSlot] = null;
       } else {
         slot.count -= dropCount;
       }
     }
-    this.tossItemFromPlayer(itemId, dropCount, durability);
+    this.tossItemFromPlayer(itemId, dropCount, durability, sculptureData);
     this.audio.playStep(def.placeBlockId ?? BlockId.Wood, this.worldGen.getBiomeAt(this.px, this.pz));
     this.emitHud();
     return true;
@@ -1686,7 +2885,34 @@ export class JohnnyCraftEngine {
     this.emitHud();
   }
 
+  private setBedMessage(msg: string): void {
+    this.bedMessage = msg;
+    this.bedMessageTimer = 2.8;
+    this.emitHud();
+  }
+
   public respawn(): void {
+    if (this.bedSpawnPoint) {
+      const bx = Math.floor(this.bedSpawnPoint.x);
+      const by = Math.floor(this.bedSpawnPoint.y - BED_HEIGHT);
+      const bz = Math.floor(this.bedSpawnPoint.z);
+      if (isBedBlock(this.getVoxel(bx, by, bz))) {
+        this.px = this.bedSpawnPoint.x;
+        this.py = this.bedSpawnPoint.y + 0.1;
+        this.pz = this.bedSpawnPoint.z;
+        this.vx = 0;
+        this.vy = 0;
+        this.vz = 0;
+        this.peakFallSpeed = 0;
+        this.onGround = false;
+        this.health = MAX_HEALTH;
+        this.hurtFlash = 0;
+        this.emitHud();
+        return;
+      }
+      this.bedSpawnPoint = null;
+    }
+
     const spawn = this.worldGen.findSpawnPosition();
     this.px = spawn.x;
     this.py = spawn.y + 1;
@@ -1699,13 +2925,36 @@ export class JohnnyCraftEngine {
     this.pitch = -0.06;
     this.onGround = false;
     this.health = MAX_HEALTH;
+    this.hunger = MAX_HUNGER;
+    this.hungerExhaustion = 0;
+    this.hungerRegenTimer = 0;
+    this.hungerStarveTimer = 0;
     this.hurtFlash = 0;
     this.emitHud();
   }
 
   private applyDamage(amount: number): void {
     if (this.playMode !== 'survival' || amount <= 0) return;
-    this.health = Math.max(0, this.health - amount);
+    const defense = this.getArmorDefense();
+    // Each armor point reduces damage by 4% (full Iron = 15 pts = 60% reduction)
+    const reduced = defense > 0 ? Math.max(1, Math.round(amount * (1 - defense * 0.04))) : amount;
+    if (defense > 0) {
+      for (const k of ['helmet', 'chestplate', 'leggings', 'boots'] as const) {
+        const piece = this.armorSlots[k];
+        if (!piece) continue;
+        const def = ITEM_DEFS[piece.itemId];
+        if (def.maxDurability !== undefined) {
+          const nextDur = (piece.durability ?? def.maxDurability) - 1;
+          if (nextDur <= 0) {
+            this.armorSlots[k] = null;
+            this.audio.playToolBreak();
+          } else {
+            piece.durability = nextDur;
+          }
+        }
+      }
+    }
+    this.health = Math.max(0, this.health - reduced);
     this.hurtFlash = 1;
     this.audio.playHurt();
     if (this.health <= 0) {
@@ -1717,6 +2966,14 @@ export class JohnnyCraftEngine {
   }
 
   public requestLock(): void {
+    // Never request pointer lock on coarse touch-only phones/tablets
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(hover: none) and (pointer: coarse)').matches
+    ) {
+      return;
+    }
     try {
       const el = this.renderer.domElement;
       if (el.requestPointerLock) {
@@ -1757,12 +3014,62 @@ export class JohnnyCraftEngine {
       const lz = edit.z - baseZ;
       if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE && edit.y >= 0 && edit.y < WORLD_HEIGHT) {
         voxels[voxelIndex(lx, edit.y, lz)] = edit.blockId;
-        if (isSlabBlock(edit.blockId) || isStairBlock(edit.blockId)) {
+        if (hasMetaBlock(edit.blockId)) {
           this.blockMeta.set(editKey, edit.meta);
         } else {
           this.blockMeta.delete(editKey);
         }
+        if (edit.blockId === BlockId.Sculpture) {
+          this.ensureSculptureMesh(edit.x, edit.y, edit.z);
+        }
         this.pendingBlockEdits.delete(editKey);
+      }
+    }
+
+    // Restore saved single-player sculptures belonging to this chunk
+    if (!this.isMultiplayer && this.sculptures.size > 0) {
+      for (const [sKey, sData] of this.sculptures) {
+        const parts = sKey.split(',').map(Number);
+        if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) continue;
+        const [sx, sy, sz] = parts;
+        const lx = sx - baseX;
+        const lz = sz - baseZ;
+        if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE && sy >= 0 && sy < WORLD_HEIGHT) {
+          voxels[voxelIndex(lx, sy, lz)] = BlockId.Sculpture;
+          this.ensureSculptureMesh(sx, sy, sz, sData);
+        }
+      }
+    }
+
+    // Initialize lone house furniture metadata, starter chest loot, and peaceful main-skin Villager
+    const houses = this.worldGen.getLoneHousesInChunk(cx, cz);
+    for (const h of houses) {
+      if (this.initializedHouses.has(h.id)) continue;
+      this.initializedHouses.add(h.id);
+      this.blockMeta.set(`${h.doorX},${h.doorY},${h.doorZ}`, 0);
+      this.blockMeta.set(`${h.doorX},${h.doorY + 1},${h.doorZ}`, 0);
+      this.blockMeta.set(`${h.bedX},${h.bedY},${h.bedZ}`, 2);
+      this.blockMeta.set(`${h.bedHeadX},${h.bedY},${h.bedHeadZ}`, 2);
+      this.blockMeta.set(`${h.furnaceX},${h.furnaceY},${h.furnaceZ}`, 3);
+      this.blockMeta.set(`${h.chestX},${h.chestY},${h.chestZ}`, 3);
+
+      const chestSlots = this.getOrCreateChest(h.chestX, h.chestY, h.chestZ);
+      if (!chestSlots.some(Boolean)) {
+        chestSlots[0] = makeSlot(ItemId.Porkchop, 4);
+        chestSlots[1] = makeSlot(ItemId.Wood, 12);
+        chestSlots[2] = makeSlot(ItemId.Coal, 6);
+        chestSlots[3] = makeSlot(ItemId.IronIngot, 3);
+        chestSlots[4] = makeSlot(ItemId.Wool, 3);
+        chestSlots[5] = makeSlot(ItemId.Stick, 8);
+      }
+
+      if (!this.mobs.hasSpawnedHome(h.id)) {
+        this.mobs.spawnMob('villager', h.wx + 0.5, h.baseY, h.wz + 0.5, {
+          x: h.wx + 0.5,
+          y: h.baseY,
+          z: h.wz + 0.5,
+          key: h.id,
+        });
       }
     }
 
@@ -1984,11 +3291,40 @@ export class JohnnyCraftEngine {
     let baseR = 0.42;
     let baseG = 0.68;
     let baseB = 0.28;
-    if (blockId === BlockId.Stone || blockId === BlockId.StoneSlab || blockId === BlockId.StoneStairs) {
+    if (
+      blockId === BlockId.Stone ||
+      blockId === BlockId.StoneSlab ||
+      blockId === BlockId.StoneStairs ||
+      blockId === BlockId.Furnace
+    ) {
       baseR = 0.56;
       baseG = 0.57;
       baseB = 0.6;
-    } else if (blockId === BlockId.Dirt) {
+    } else if (blockId === BlockId.IronOre) {
+      baseR = 0.72;
+      baseG = 0.62;
+      baseB = 0.54;
+    } else if (blockId === BlockId.CoalOre) {
+      baseR = 0.2;
+      baseG = 0.21;
+      baseB = 0.24;
+    } else if (blockId === BlockId.Clay || blockId === BlockId.Sculpture) {
+      baseR = 0.61;
+      baseG = 0.65;
+      baseB = 0.71;
+    } else if (blockId === BlockId.Rail) {
+      baseR = 0.68;
+      baseG = 0.7;
+      baseB = 0.74;
+    } else if (blockId === BlockId.Cushion || isBedBlock(blockId)) {
+      baseR = 0.82;
+      baseG = 0.28;
+      baseB = 0.26;
+    } else if (blockId === BlockId.Wool) {
+      baseR = 0.94;
+      baseG = 0.93;
+      baseB = 0.89;
+    } else if (blockId === BlockId.Dirt || blockId === BlockId.Farmland) {
       baseR = 0.53;
       baseG = 0.37;
       baseB = 0.24;
@@ -2009,7 +3345,8 @@ export class JohnnyCraftEngine {
       blockId === BlockId.OakSlab ||
       blockId === BlockId.OakStairs ||
       blockId === BlockId.CraftingTable ||
-      blockId === BlockId.Sign
+      blockId === BlockId.Sign ||
+      isDoorBlock(blockId)
     ) {
       baseR = 0.7;
       baseG = 0.54;
@@ -2098,9 +3435,108 @@ export class JohnnyCraftEngine {
     const biome = this.worldGen.getBiomeAt(hit.x, hit.z);
     if (!this.setVoxel(hit.x, hit.y, hit.z, BlockId.Air)) return;
 
-    // Clear orientation metadata when breaking slabs or stairs
-    if (isStairBlock(hit.blockId) || isSlabBlock(hit.blockId)) {
-      this.blockMeta.delete(`${hit.x},${hit.y},${hit.z}`);
+    // Clear orientation metadata when breaking slabs, stairs, doors, beds, furnaces, or rails
+    const key = `${hit.x},${hit.y},${hit.z}`;
+    const prevMeta = this.blockMeta.get(key) ?? 0;
+    if (hasMetaBlock(hit.blockId)) {
+      this.blockMeta.delete(key);
+    }
+
+    // Breaking either half of a 2-block Oak Door clears its paired half too
+    if (isDoorBlock(hit.blockId)) {
+      const otherY = hit.blockId === BlockId.OakDoor ? hit.y + 1 : hit.y - 1;
+      const expectedOther = hit.blockId === BlockId.OakDoor ? BlockId.OakDoorTop : BlockId.OakDoor;
+      if (this.getVoxel(hit.x, otherY, hit.z) === expectedOther) {
+        this.blockMeta.delete(`${hit.x},${otherY},${hit.z}`);
+        this.setVoxel(hit.x, otherY, hit.z, BlockId.Air);
+        this.callbacks.onLocalBlockEdit?.(hit.x, otherY, hit.z, BlockId.Air, 0);
+      }
+    }
+
+    // Breaking either half of a 2-block Bed clears its paired half too
+    if (isBedBlock(hit.blockId)) {
+      const [dx, dz] = getBedOffset(prevMeta);
+      const otherX = hit.blockId === BlockId.Bed ? hit.x + dx : hit.x - dx;
+      const otherZ = hit.blockId === BlockId.Bed ? hit.z + dz : hit.z - dz;
+      const expectedOther = hit.blockId === BlockId.Bed ? BlockId.BedHead : BlockId.Bed;
+      if (this.getVoxel(otherX, hit.y, otherZ) === expectedOther) {
+        this.blockMeta.delete(`${otherX},${hit.y},${otherZ}`);
+        this.setVoxel(otherX, hit.y, otherZ, BlockId.Air);
+        this.callbacks.onLocalBlockEdit?.(otherX, hit.y, otherZ, BlockId.Air, 0);
+      }
+    }
+
+    // Retain carved/painted sculpture data when breaking a sculpture block
+    let carriedSculptureData: string | undefined;
+    if (hit.blockId === BlockId.Sculpture) {
+      const savedState = this.sculptures.get(key);
+      if (savedState && !isDefaultSculpture(savedState)) {
+        carriedSculptureData = serializeSculpture(savedState);
+      }
+      this.removeSculptureAt(hit.x, hit.y, hit.z);
+      this.saveSculpturesToLocalStorage();
+      this.callbacks.onLocalSculptureDelete?.(hit.x, hit.y, hit.z);
+    }
+
+    // Return stored furnace items when breaking a furnace
+    if (hit.blockId === BlockId.Furnace) {
+      const st = this.furnaces.get(key);
+      if (st) {
+        const stacks = [st.input, st.fuel, st.output];
+        for (const s of stacks) {
+          if (!s || s.count <= 0) continue;
+          const leftover = this.playMode === 'survival'
+            ? this.addItemToInventory(s.itemId, s.count, s.durability, s.sculptureData)
+            : 0;
+          if (leftover > 0) {
+            this.spawnDroppedItem(
+              s.itemId,
+              leftover,
+              hit.x + 0.5,
+              hit.y + 0.5,
+              hit.z + 0.5,
+              (Math.random() - 0.5) * 1.6,
+              2.4,
+              (Math.random() - 0.5) * 1.6,
+              0.3,
+              s.durability,
+              s.sculptureData,
+            );
+          }
+        }
+        this.furnaces.delete(key);
+        if (this.activeFurnaceKey === key) this.activeFurnaceKey = null;
+      }
+    }
+
+    // Return stored chest items when breaking a chest
+    if (hit.blockId === BlockId.Chest) {
+      const cSlots = this.chests.get(key);
+      if (cSlots) {
+        for (const s of cSlots) {
+          if (!s || s.count <= 0) continue;
+          const leftover = this.playMode === 'survival'
+            ? this.addItemToInventory(s.itemId, s.count, s.durability, s.sculptureData)
+            : 0;
+          if (leftover > 0) {
+            this.spawnDroppedItem(
+              s.itemId,
+              leftover,
+              hit.x + 0.5,
+              hit.y + 0.5,
+              hit.z + 0.5,
+              (Math.random() - 0.5) * 1.6,
+              2.4,
+              (Math.random() - 0.5) * 1.6,
+              0.3,
+              s.durability,
+              s.sculptureData,
+            );
+          }
+        }
+        this.chests.delete(key);
+        if (this.activeChestKey === key) this.activeChestKey = null;
+      }
     }
 
     // Remove 3D sign mesh if breaking a sign
@@ -2121,7 +3557,7 @@ export class JohnnyCraftEngine {
       this.consumeToolDurability(hit.blockId);
       const dropItemId = blockToItemId(hit.blockId);
       if (canHarvest && dropItemId !== null) {
-        const leftover = this.addItemToInventory(dropItemId, 1);
+        const leftover = this.addItemToInventory(dropItemId, 1, undefined, carriedSculptureData);
         if (leftover > 0) {
           this.spawnDroppedItem(
             dropItemId,
@@ -2133,16 +3569,30 @@ export class JohnnyCraftEngine {
             2.4,
             (Math.random() - 0.5) * 1.4,
             0.35,
+            undefined,
+            carriedSculptureData,
           );
         }
       }
       this.emitHud();
+    } else if (carriedSculptureData) {
+      // In Creative too, preserve a broken carved/painted sculpture so it can be placed back down
+      const alreadyHas = this.slots.some(
+        (s) => s?.itemId === ItemId.Sculpture && s.sculptureData === carriedSculptureData,
+      );
+      if (!alreadyHas) {
+        this.addItemToInventory(ItemId.Sculpture, 1, undefined, carriedSculptureData);
+        this.emitHud();
+      }
     }
     this.swingSeq += 1;
     this.spawnBlockParticles(hit.x, hit.y, hit.z, hit.blockId, biome);
     this.audio.playBreak(hit.blockId, biome);
     this.resetMining();
     this.breakCooldown = 0.14;
+    if (this.playMode === 'survival') {
+      this.hungerExhaustion += 0.16;
+    }
   }
 
   private updateMining(dt: number): void {
@@ -2150,9 +3600,9 @@ export class JohnnyCraftEngine {
 
     if (
       this.playMode !== 'survival' ||
-      !this.isMouseLeftDown ||
+      (!this.isMouseLeftDown && !this.touchBreakHeld) ||
       this.uiScreen !== 'none' ||
-      this.dragMoved ||
+      (this.dragMoved && !this.touchBreakHeld) ||
       !this.currentTarget
     ) {
       this.resetMining();
@@ -2183,19 +3633,14 @@ export class JohnnyCraftEngine {
 
     // Smooth time-based darkening gradient: fades to full black right before the block breaks
     this.crackMaterial.opacity = Math.min(1, Math.max(0, this.miningProgress / 0.92));
-    if (isSlabBlock(hit.blockId)) {
-      const meta = this.blockMeta.get(`${hit.x},${hit.y},${hit.z}`) ?? 0;
-      const [x0, y0, z0, x1, y1, z1] = getSlabBounds(meta);
-      this.crackMesh.scale.set(x1 - x0, y1 - y0, z1 - z0);
-      this.crackMesh.position.set(
-        hit.x + (x0 + x1) * 0.5,
-        hit.y + (y0 + y1) * 0.5,
-        hit.z + (z0 + z1) * 0.5,
-      );
-    } else {
-      this.crackMesh.scale.set(1, 1, 1);
-      this.crackMesh.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
-    }
+    const bounds = this.getHighlightBounds(hit.x, hit.y, hit.z, hit.blockId);
+    const [bx0, by0, bz0, bx1, by1, bz1] = bounds;
+    this.crackMesh.scale.set(bx1 - bx0, by1 - by0, bz1 - bz0);
+    this.crackMesh.position.set(
+      hit.x + (bx0 + bx1) * 0.5,
+      hit.y + (by0 + by1) * 0.5,
+      hit.z + (bz0 + bz1) * 0.5,
+    );
     this.crackMesh.visible = true;
 
     if (this.miningProgress >= 1) {
@@ -2203,20 +3648,191 @@ export class JohnnyCraftEngine {
     }
   }
 
+  private getHighlightBounds(
+    bx: number,
+    by: number,
+    bz: number,
+    blockId: BlockId,
+  ): [number, number, number, number, number, number] {
+    if (isSlabBlock(blockId)) {
+      return getSlabBounds(this.blockMeta.get(`${bx},${by},${bz}`) ?? 0);
+    }
+    if (blockId === BlockId.Cushion) {
+      return [0.04, 0, 0.04, 0.96, CUSHION_HEIGHT, 0.96];
+    }
+    if (isBedBlock(blockId)) {
+      return [0.02, 0, 0.02, 0.98, BED_HEIGHT, 0.98];
+    }
+    if (blockId === BlockId.Rail) {
+      return [0, 0, 0, 1, 0.14, 1];
+    }
+    if (isDoorBlock(blockId)) {
+      return getDoorBounds(this.blockMeta.get(`${bx},${by},${bz}`) ?? 0);
+    }
+    return [0, 0, 0, 1, 1, 1];
+  }
+
   private handleRightClickAction(): void {
+    const sneaking =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyC');
+
+    // Right-click a minecart entity to mount & ride
+    if (!sneaking && this.ridingCartId === null) {
+      const cart = this.raycastMinecart();
+      if (cart) {
+        this.ridingCartId = cart.id;
+        this.vx = 0;
+        this.vy = 0;
+        this.vz = 0;
+        this.peakFallSpeed = 0;
+        this.flying = false;
+        this.audio.playCartMount();
+        this.emitHud();
+        return;
+      }
+    }
+
     const hit = this.currentTarget;
-    if (!hit) return;
 
     // Interactive world blocks first (unless sneaking with Shift)
-    const sneaking = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    if (!sneaking) {
+    if (hit && !sneaking) {
       if (hit.blockId === BlockId.CraftingTable) {
         this.openCraftingTable();
+        return;
+      }
+      if (hit.blockId === BlockId.Furnace) {
+        this.openFurnace(hit.x, hit.y, hit.z);
+        return;
+      }
+      if (hit.blockId === BlockId.Chest) {
+        this.openChest(hit.x, hit.y, hit.z);
+        return;
+      }
+      if (hit.blockId === BlockId.Sculpture) {
+        this.openSculptureEditor(hit.x, hit.y, hit.z);
         return;
       }
       if (hit.blockId === BlockId.Sign) {
         this.openSignEditor(signKey(hit.x, hit.y, hit.z));
         return;
+      }
+      if (isDoorBlock(hit.blockId)) {
+        const lowerY = hit.blockId === BlockId.OakDoor ? hit.y : hit.y - 1;
+        const lowerKey = `${hit.x},${lowerY},${hit.z}`;
+        const upperKey = `${hit.x},${lowerY + 1},${hit.z}`;
+        const prevMeta = this.blockMeta.get(lowerKey) ?? 0;
+        const nextMeta = prevMeta ^ 4; // Toggle open bit
+        const isOpen = (nextMeta & 4) !== 0;
+
+        this.blockMeta.set(lowerKey, nextMeta);
+        if (this.getVoxel(hit.x, lowerY + 1, hit.z) === BlockId.OakDoorTop) {
+          this.blockMeta.set(upperKey, nextMeta);
+          this.callbacks.onLocalBlockEdit?.(hit.x, lowerY + 1, hit.z, BlockId.OakDoorTop, nextMeta);
+        }
+        this.callbacks.onLocalBlockEdit?.(hit.x, lowerY, hit.z, BlockId.OakDoor, nextMeta);
+
+        const cx = Math.floor(hit.x / CHUNK_SIZE);
+        const cz = Math.floor(hit.z / CHUNK_SIZE);
+        this.markDirtyAndRebuild(cx, cz);
+        this.audio.playDoorToggle(isOpen);
+        this.swingSeq += 1;
+        return;
+      }
+      if (isBedBlock(hit.blockId)) {
+        this.bedSpawnPoint = { x: hit.x + 0.5, y: hit.y + BED_HEIGHT, z: hit.z + 0.5 };
+        const canSleep =
+          this.isNightState || (this.timeOfDay >= 0.48 && this.timeOfDay < 0.96);
+        if (canSleep) {
+          this.timeOfDay = 0.05;
+          this.isNightState = false;
+          this.health = MAX_HEALTH;
+          this.setBedMessage('Good morning! Respawn point set.');
+          this.audio.playBounce();
+        } else {
+          this.setBedMessage('Respawn point set. Sleep at night!');
+          this.audio.playStep(BlockId.Wool, BiomeId.Oak);
+        }
+        this.swingSeq += 1;
+        return;
+      }
+    }
+
+    const activeSlot = this.slots[this.selectedSlot];
+    if (activeSlot && activeSlot.count > 0) {
+      const def = ITEM_DEFS[activeSlot.itemId];
+
+      // Right-click to eat food (e.g., Porkchop) in Survival when hungry or hurt
+      if ((def.healAmount && def.healAmount > 0) || (def.hungerAmount && def.hungerAmount > 0)) {
+        const canEat =
+          this.playMode === 'survival' &&
+          ((def.hungerAmount && this.hunger < MAX_HUNGER) ||
+            (def.healAmount && this.health < MAX_HEALTH));
+        if (canEat) {
+          if (def.hungerAmount) {
+            this.hunger = Math.min(MAX_HUNGER, this.hunger + def.hungerAmount);
+          }
+          if (def.healAmount) {
+            this.health = Math.min(MAX_HEALTH, this.health + def.healAmount);
+          }
+          activeSlot.count -= 1;
+          if (activeSlot.count <= 0) this.slots[this.selectedSlot] = null;
+          this.swingSeq += 1;
+          this.audio.playBounce();
+          this.emitHud();
+          return;
+        }
+        if (!hit) return;
+      }
+
+      // Right-click while holding an armor piece to quick-equip or swap
+      if (def.armorSlot) {
+        const key = def.armorSlot;
+        const equipped = this.armorSlots[key];
+        this.armorSlots[key] = { ...activeSlot, count: 1 };
+        if (activeSlot.count > 1) {
+          activeSlot.count -= 1;
+          if (equipped) {
+            this.addItemToInventory(equipped.itemId, equipped.count, equipped.durability);
+          }
+        } else {
+          this.slots[this.selectedSlot] = equipped ? { ...equipped } : null;
+        }
+        this.swingSeq += 1;
+        this.audio.playPlace(BlockId.IronOre, BiomeId.Oak);
+        this.emitHud();
+        return;
+      }
+
+      if (!hit) return;
+      // Spawn minecart on a placed rail
+      if (activeSlot.itemId === ItemId.Minecart && hit.blockId === BlockId.Rail) {
+        const meta = this.blockMeta.get(`${hit.x},${hit.y},${hit.z}`) ?? 0;
+        this.spawnMinecart(hit.x, hit.y, hit.z, meta);
+        if (this.playMode === 'survival') {
+          activeSlot.count -= 1;
+          if (activeSlot.count <= 0) this.slots[this.selectedSlot] = null;
+        }
+        this.swingSeq += 1;
+        this.audio.playPlace(BlockId.IronOre, BiomeId.Oak);
+        this.emitHud();
+        return;
+      }
+
+      // Hoe tills Grass or Dirt into Farmland
+      if (
+        def.toolKind === 'hoe' &&
+        (hit.blockId === BlockId.Grass || hit.blockId === BlockId.Dirt || hit.blockId === BlockId.StonyGrass) &&
+        hit.y + 1 < WORLD_HEIGHT &&
+        this.getVoxel(hit.x, hit.y + 1, hit.z) === BlockId.Air
+      ) {
+        if (this.setVoxel(hit.x, hit.y, hit.z, BlockId.Farmland)) {
+          this.consumeToolDurability(hit.blockId);
+          this.callbacks.onLocalBlockEdit?.(hit.x, hit.y, hit.z, BlockId.Farmland, 0);
+          this.swingSeq += 1;
+          this.audio.playTill();
+          this.emitHud();
+          return;
+        }
       }
     }
 
@@ -2238,43 +3854,82 @@ export class JohnnyCraftEngine {
     const tz = hit.z + hit.nz;
     if (ty < 0 || ty >= WORLD_HEIGHT) return;
 
+    // 2-block-tall Oak Door requires clear headroom at ty+1
+    if (blockToPlace === BlockId.OakDoor) {
+      if (ty + 1 >= WORLD_HEIGHT || this.getVoxel(tx, ty + 1, tz) !== BlockId.Air) {
+        return;
+      }
+    }
+
     // Compute placement orientation purely from player look direction
     let placeMeta = 0;
-    if (isSlabBlock(blockToPlace)) {
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    let bedHeadX = tx;
+    let bedHeadZ = tz;
+    if (blockToPlace === BlockId.Bed) {
+      // Head extends away from the player: 0:+Z, 1:-X, 2:-Z, 3:+X
+      placeMeta = Math.abs(fx) > Math.abs(fz) ? (fx >= 0 ? 3 : 1) : (fz >= 0 ? 0 : 2);
+      const [dx, dz] = getBedOffset(placeMeta);
+      bedHeadX = tx + dx;
+      bedHeadZ = tz + dz;
+      if (this.getVoxel(bedHeadX, ty, bedHeadZ) !== BlockId.Air) {
+        return;
+      }
+    } else if (isSlabBlock(blockToPlace)) {
       this.camera.getWorldDirection(_rayDir).normalize();
       const ax = Math.abs(_rayDir.x);
       const ay = Math.abs(_rayDir.y);
       const az = Math.abs(_rayDir.z);
       if (ay >= ax && ay >= az) {
-        // Looking down = bottom horizontal slab (0), looking up = top horizontal slab (1)
         placeMeta = _rayDir.y < 0 ? 0 : 1;
       } else if (az >= ax) {
-        // Vertical slab facing player along Z axis
         placeMeta = _rayDir.z >= 0 ? 2 : 3;
       } else {
-        // Vertical slab facing player along X axis
         placeMeta = _rayDir.x >= 0 ? 4 : 5;
       }
     } else if (isStairBlock(blockToPlace)) {
-      const fx = -Math.sin(this.yaw);
-      const fz = -Math.cos(this.yaw);
-      if (Math.abs(fx) > Math.abs(fz)) {
-        placeMeta = fx >= 0 ? 2 : 3;
+      placeMeta = Math.abs(fx) > Math.abs(fz) ? (fx >= 0 ? 2 : 3) : (fz >= 0 ? 0 : 1);
+    } else if (blockToPlace === BlockId.Furnace || blockToPlace === BlockId.Chest) {
+      // Front face points back toward the player
+      placeMeta = Math.abs(fx) > Math.abs(fz) ? (fx >= 0 ? 3 : 2) : (fz >= 0 ? 1 : 0);
+    } else if (blockToPlace === BlockId.OakDoor) {
+      // Closed door sits flush on the hinge facing the player
+      placeMeta = Math.abs(fx) > Math.abs(fz) ? (fx >= 0 ? 3 : 2) : (fz >= 0 ? 1 : 0);
+    } else if (blockToPlace === BlockId.Rail) {
+      // Auto-align with adjacent X/Z rails when available, else player look direction
+      const railEastWest =
+        this.getVoxel(tx + 1, ty, tz) === BlockId.Rail ||
+        this.getVoxel(tx - 1, ty, tz) === BlockId.Rail;
+      const railNorthSouth =
+        this.getVoxel(tx, ty, tz + 1) === BlockId.Rail ||
+        this.getVoxel(tx, ty, tz - 1) === BlockId.Rail;
+      if (railEastWest && !railNorthSouth) {
+        placeMeta = 1;
+      } else if (railNorthSouth && !railEastWest) {
+        placeMeta = 0;
       } else {
-        placeMeta = fz >= 0 ? 0 : 1;
+        placeMeta = Math.abs(fx) > Math.abs(fz) ? 1 : 0;
       }
     }
 
-    if (blockToPlace !== BlockId.Sign) {
+    if (blockToPlace !== BlockId.Sign && blockToPlace !== BlockId.Rail) {
       const pMinX = this.px - PLAYER_HALF_WIDTH;
       const pMaxX = this.px + PLAYER_HALF_WIDTH;
       const pMinY = this.py;
       const pMaxY = this.py + PLAYER_HEIGHT;
       const pMinZ = this.pz - PLAYER_HALF_WIDTH;
       const pMaxZ = this.pz + PLAYER_HALF_WIDTH;
-      const [bx0, by0, bz0, bx1, by1, bz1] = isSlabBlock(blockToPlace)
-        ? getSlabBounds(placeMeta)
-        : [0, 0, 0, 1, 1, 1];
+      let bx0 = 0, by0 = 0, bz0 = 0, bx1 = 1, by1 = 1, bz1 = 1;
+      if (isSlabBlock(blockToPlace)) {
+        [bx0, by0, bz0, bx1, by1, bz1] = getSlabBounds(placeMeta);
+      } else if (blockToPlace === BlockId.Cushion) {
+        [bx0, by0, bz0, bx1, by1, bz1] = [0.04, 0, 0.04, 0.96, CUSHION_HEIGHT, 0.96];
+      } else if (blockToPlace === BlockId.Bed) {
+        [bx0, by0, bz0, bx1, by1, bz1] = [0.02, 0, 0.02, 0.98, BED_HEIGHT, 0.98];
+      } else if (blockToPlace === BlockId.OakDoor) {
+        [bx0, by0, bz0, bx1, by1, bz1] = getDoorBounds(placeMeta);
+      }
       const overlapsPlayer =
         tx + bx0 < pMaxX &&
         tx + bx1 > pMinX &&
@@ -2283,17 +3938,57 @@ export class JohnnyCraftEngine {
         tz + bz0 < pMaxZ &&
         tz + bz1 > pMinZ;
       if (overlapsPlayer) return;
+      if (blockToPlace === BlockId.Bed) {
+        const overlapsHead =
+          bedHeadX + bx0 < pMaxX &&
+          bedHeadX + bx1 > pMinX &&
+          ty + by0 < pMaxY &&
+          ty + by1 > pMinY &&
+          bedHeadZ + bz0 < pMaxZ &&
+          bedHeadZ + bz1 > pMinZ;
+        if (overlapsHead) return;
+      }
     }
 
     const metaKey = `${tx},${ty},${tz}`;
     const prevMeta = this.blockMeta.get(metaKey);
-    if (isStairBlock(blockToPlace) || isSlabBlock(blockToPlace)) {
+    if (hasMetaBlock(blockToPlace)) {
       this.blockMeta.set(metaKey, placeMeta);
     } else {
       this.blockMeta.delete(metaKey);
     }
 
     if (this.setVoxel(tx, ty, tz, blockToPlace)) {
+      if (blockToPlace === BlockId.OakDoor) {
+        this.blockMeta.set(`${tx},${ty + 1},${tz}`, placeMeta);
+        this.setVoxel(tx, ty + 1, tz, BlockId.OakDoorTop);
+        this.callbacks.onLocalBlockEdit?.(tx, ty + 1, tz, BlockId.OakDoorTop, placeMeta);
+      }
+      if (blockToPlace === BlockId.Bed) {
+        this.blockMeta.set(`${bedHeadX},${ty},${bedHeadZ}`, placeMeta);
+        this.setVoxel(bedHeadX, ty, bedHeadZ, BlockId.BedHead);
+        this.callbacks.onLocalBlockEdit?.(bedHeadX, ty, bedHeadZ, BlockId.BedHead, placeMeta);
+      }
+      if (blockToPlace === BlockId.Furnace) {
+        this.getOrCreateFurnace(tx, ty, tz);
+      }
+      if (blockToPlace === BlockId.Chest) {
+        this.getOrCreateChest(tx, ty, tz);
+      }
+      if (blockToPlace === BlockId.Sculpture) {
+        const restored = activeSlot.sculptureData
+          ? deserializeSculpture(activeSlot.sculptureData)
+          : null;
+        if (restored) {
+          this.ensureSculptureMesh(tx, ty, tz, restored);
+          this.saveSculpturesToLocalStorage();
+          this.scheduleSculptureSave(metaKey);
+          this.flushPendingSculptureSaves();
+        } else {
+          this.ensureSculptureMesh(tx, ty, tz);
+        }
+      }
+
       if (this.playMode === 'survival') {
         activeSlot.count -= 1;
         if (activeSlot.count <= 0) {
@@ -2312,7 +4007,6 @@ export class JohnnyCraftEngine {
         if (wallMounted) {
           signYaw = Math.atan2(hit.nx, hit.nz);
         } else {
-          // Face the player, snapped cleanly to 45° increments
           const rawYaw = Math.atan2(this.px - (tx + 0.5), this.pz - (tz + 0.5));
           signYaw = Math.round(rawYaw / (Math.PI / 4)) * (Math.PI / 4);
         }
@@ -2352,12 +4046,117 @@ export class JohnnyCraftEngine {
     bz: number,
   ): [number, number, number, number, number, number] | null {
     const b = this.getVoxel(bx, by, bz);
-    if (b === BlockId.Air || b === BlockId.Sign) return null;
+    if (b === BlockId.Air || b === BlockId.Sign || b === BlockId.Rail) return null;
     if (isSlabBlock(b)) {
       const meta = this.blockMeta.get(`${bx},${by},${bz}`) ?? 0;
       return getSlabBounds(meta);
     }
+    if (b === BlockId.Cushion) {
+      return [0.04, 0, 0.04, 0.96, CUSHION_HEIGHT, 0.96];
+    }
+    if (isBedBlock(b)) {
+      return [0.02, 0, 0.02, 0.98, BED_HEIGHT, 0.98];
+    }
+    if (isDoorBlock(b)) {
+      const meta = this.blockMeta.get(`${bx},${by},${bz}`) ?? 0;
+      return getDoorBounds(meta);
+    }
     return [0, 0, 0, 1, 1, 1];
+  }
+
+  private hasSupportUnder(x: number, y: number, z: number): boolean {
+    const pMinX = x - PLAYER_HALF_WIDTH;
+    const pMaxX = x + PLAYER_HALF_WIDTH;
+    const pMinZ = z - PLAYER_HALF_WIDTH;
+    const pMaxZ = z + PLAYER_HALF_WIDTH;
+    const minX = Math.floor(pMinX);
+    const maxX = Math.floor(pMaxX);
+    const minZ = Math.floor(pMinZ);
+    const maxZ = Math.floor(pMaxZ);
+    const baseY = Math.floor(y - 0.05);
+    for (let by = baseY; by >= Math.max(0, baseY - 1); by--) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        for (let bx = minX; bx <= maxX; bx++) {
+          const bounds = this.getVoxelBounds(bx, by, bz);
+          if (!bounds) continue;
+          const [x0, , z0, x1, , z1] = bounds;
+          if (bx + x0 < pMaxX && bx + x1 > pMinX && bz + z0 < pMaxZ && bz + z1 > pMinZ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private spawnMobBurst(x: number, y: number, z: number, r: number, g: number, b: number): void {
+    for (let i = 0; i < 10; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 0.45,
+        y: y + (Math.random() - 0.5) * 0.45,
+        z: z + (Math.random() - 0.5) * 0.45,
+        vx: (Math.random() - 0.5) * 4.2,
+        vy: 1.6 + Math.random() * 2.8,
+        vz: (Math.random() - 0.5) * 4.2,
+        life: 0,
+        maxLife: 0.42 + Math.random() * 0.25,
+        scale: 0.55 + Math.random() * 0.45,
+        r,
+        g,
+        b,
+      });
+    }
+  }
+
+  private getHeldAttackDamage(): number {
+    const slot = this.slots[this.selectedSlot];
+    if (!slot) return 2;
+    switch (slot.itemId) {
+      case ItemId.StoneSword:
+      case ItemId.IronAxe:
+        return 7;
+      case ItemId.StoneAxe:
+        return 5.5;
+      case ItemId.WoodenSword:
+        return 5;
+      case ItemId.WoodenAxe:
+        return 4;
+      default: {
+        const def = ITEM_DEFS[slot.itemId];
+        if (def.toolKind === 'pickaxe' || def.toolKind === 'shovel') return 3;
+        return 2;
+      }
+    }
+  }
+
+  private tryAttackMob(): boolean {
+    this.camera.getWorldDirection(_rayDir).normalize();
+    const maxDist = Math.min(PLAYER_REACH - 1.2, 5.2);
+    const blockDist = this.currentTarget
+      ? Math.hypot(
+          this.currentTarget.x + 0.5 - this.camera.position.x,
+          this.currentTarget.y + 0.5 - this.camera.position.y,
+          this.currentTarget.z + 0.5 - this.camera.position.z,
+        )
+      : maxDist + 1;
+    const hit = this.mobs.raycastAttack(
+      this.camera.position,
+      _rayDir,
+      Math.min(maxDist, blockDist + 0.35),
+    );
+    if (!hit) return false;
+    const dmg = this.getHeldAttackDamage();
+    this.mobs.damageMob(hit.mobId, dmg, _rayDir.x, _rayDir.z);
+    if (this.playMode === 'survival') {
+      const slot = this.slots[this.selectedSlot];
+      if (slot && ITEM_DEFS[slot.itemId].maxDurability !== undefined) {
+        this.consumeToolDurability(BlockId.Stone);
+      }
+    }
+    this.swingSeq += 1;
+    this.emitHud();
+    return true;
   }
 
   private getHighestSurfaceUnder(x: number, y: number, z: number): number {
@@ -2434,43 +4233,105 @@ export class JohnnyCraftEngine {
     const footY = Math.floor(this.py + 0.05);
 
     const f0 = this.getVoxel(fx, footY, fz);
-    if (f0 === BlockId.Air || f0 === BlockId.Sign) return false;
+    if (f0 === BlockId.Air || f0 === BlockId.Sign || f0 === BlockId.Rail || isDoorBlock(f0)) {
+      return false;
+    }
     const f1 = this.getVoxel(fx, footY + 1, fz);
-    if (f1 !== BlockId.Air && f1 !== BlockId.Sign) return false;
+    if (f1 !== BlockId.Air && f1 !== BlockId.Sign && f1 !== BlockId.Rail) return false;
     const f2 = this.getVoxel(fx, footY + 2, fz);
-    if (f2 !== BlockId.Air && f2 !== BlockId.Sign) return false;
+    if (f2 !== BlockId.Air && f2 !== BlockId.Sign && f2 !== BlockId.Rail) return false;
     const pxBlock = Math.floor(this.px);
     const pzBlock = Math.floor(this.pz);
     const h2 = this.getVoxel(pxBlock, footY + 2, pzBlock);
-    if (h2 !== BlockId.Air && h2 !== BlockId.Sign) return false;
+    if (h2 !== BlockId.Air && h2 !== BlockId.Sign && h2 !== BlockId.Rail) return false;
     return true;
   }
 
   private updatePlayer(dt: number): void {
-    let inputFwd = 0;
-    let inputSide = 0;
+    // Riding minecart physics & steering along rails
+    if (this.ridingCartId !== null) {
+      const cart = this.minecarts.find((c) => c.id === this.ridingCartId);
+      if (!cart) {
+        this.ridingCartId = null;
+        this.emitHud();
+      } else {
+        if (
+          this.keys.has('ShiftLeft') ||
+          this.keys.has('ShiftRight') ||
+          this.keys.has('Space')
+        ) {
+          this.ridingCartId = null;
+          this.py = cart.y + 0.72;
+          this.vy = 2.6;
+          this.onGround = false;
+          this.emitHud();
+        } else {
+          let throttle = 0;
+          if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
+          if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
+
+          const bx = Math.floor(cart.x);
+          const by = Math.floor(cart.y + 0.05);
+          const bz = Math.floor(cart.z);
+          if (this.getVoxel(bx, by, bz) === BlockId.Rail && throttle !== 0) {
+            const meta = this.blockMeta.get(`${bx},${by},${bz}`) ?? 0;
+            const alongX = (meta & 1) === 1;
+            const fx = -Math.sin(this.yaw);
+            const fz = -Math.cos(this.yaw);
+            const maxCartSpeed = 8.5;
+            if (alongX) {
+              const dirSign = fx >= 0 ? 1 : -1;
+              cart.vx = THREE.MathUtils.damp(cart.vx, throttle * dirSign * maxCartSpeed, 6, dt);
+              cart.vz = 0;
+            } else {
+              const dirSign = fz >= 0 ? 1 : -1;
+              cart.vz = THREE.MathUtils.damp(cart.vz, throttle * dirSign * maxCartSpeed, 6, dt);
+              cart.vx = 0;
+            }
+          }
+
+          this.px = cart.x;
+          this.py = cart.y + 0.16;
+          this.pz = cart.z;
+          this.camera.rotation.set(this.pitch, this.yaw, 0);
+          this.camera.position.set(this.px, this.py + 1.18, this.pz);
+          this.currentTarget = this.raycastVoxel();
+          this.highlightBox.visible = false;
+          return;
+        }
+      }
+    }
+
+    let inputFwd = this.touchMoveFwd;
+    let inputSide = this.touchMoveRight;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputFwd += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputFwd -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputSide += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inputSide -= 1;
+    inputFwd = THREE.MathUtils.clamp(inputFwd, -1, 1);
+    inputSide = THREE.MathUtils.clamp(inputSide, -1, 1);
 
-    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const crouching = !this.flying && (this.keys.has('KeyC') || this.touchCrouchActive);
+    this.crouching = crouching;
+    const sprinting = !crouching && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && this.hunger > 6;
 
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     _moveDir.set(0, 0, 0);
     _moveDir.addScaledVector(_forward, inputFwd);
     _moveDir.addScaledVector(_right, inputSide);
-    if (_moveDir.lengthSq() > 0) _moveDir.normalize();
+    if (_moveDir.lengthSq() > 1) _moveDir.normalize();
 
     const moving = _moveDir.lengthSq() > 0.01;
     const targetSpeed = this.flying
       ? sprinting
         ? FLY_SPRINT_SPEED
         : FLY_SPEED
-      : sprinting
-        ? SPRINT_SPEED
-        : WALK_SPEED;
+      : crouching
+        ? WALK_SPEED * 0.42
+        : sprinting
+          ? SPRINT_SPEED
+          : WALK_SPEED;
 
     const accel = this.flying ? 12 : this.onGround ? 18 : 6.5;
     this.vx = THREE.MathUtils.damp(this.vx, _moveDir.x * targetSpeed, accel, dt);
@@ -2493,18 +4354,61 @@ export class JohnnyCraftEngine {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
 
-      if (moving && this.shouldAutoJump(_moveDir.x, _moveDir.z)) {
+      if (!crouching && moving && this.shouldAutoJump(_moveDir.x, _moveDir.z)) {
         this.vy = JUMP_SPEED;
         this.onGround = false;
         this.coyoteTimer = 0;
         this.autoJumpCooldown = 0.22;
+        this.hungerExhaustion += 0.14;
         this.audio.playJump();
-      } else if (this.jumpBufferTimer > 0 && (this.onGround || this.coyoteTimer > 0)) {
+      } else if ((this.jumpBufferTimer > 0 || this.touchJumpHeld) && (this.onGround || this.coyoteTimer > 0)) {
         this.vy = JUMP_SPEED;
         this.onGround = false;
         this.coyoteTimer = 0;
         this.jumpBufferTimer = 0;
+        this.hungerExhaustion += 0.18;
         this.audio.playJump();
+      }
+
+      // Survival hunger drain, high-hunger health regen, and starvation damage
+      if (this.playMode === 'survival') {
+        if (moving) {
+          this.hungerExhaustion += (sprinting ? 0.28 : 0.08) * dt;
+        } else {
+          this.hungerExhaustion += 0.015 * dt;
+        }
+        if (this.hungerExhaustion >= 4.0) {
+          this.hungerExhaustion -= 4.0;
+          if (this.hunger > 0) {
+            this.hunger = Math.max(0, this.hunger - 1);
+            this.emitHud();
+          }
+        }
+        if (this.hunger >= 18 && this.health < MAX_HEALTH) {
+          this.hungerRegenTimer += dt;
+          if (this.hungerRegenTimer >= 4.0) {
+            this.hungerRegenTimer = 0;
+            this.health = Math.min(MAX_HEALTH, this.health + 1);
+            this.hungerExhaustion += 1.0;
+            this.emitHud();
+          }
+        } else {
+          this.hungerRegenTimer = 0;
+        }
+        if (this.hunger === 0) {
+          this.hungerStarveTimer += dt;
+          if (this.hungerStarveTimer >= 4.5) {
+            this.hungerStarveTimer = 0;
+            if (this.health > 1) {
+              this.health = Math.max(1, this.health - 1);
+              this.hurtFlash = 0.5;
+              this.audio.playHurt();
+              this.emitHud();
+            }
+          }
+        } else {
+          this.hungerStarveTimer = 0;
+        }
       }
 
       this.vy -= GRAVITY * dt;
@@ -2513,9 +4417,11 @@ export class JohnnyCraftEngine {
     }
 
     const nextX = this.px + this.vx * dt;
-    if (!this.collidesAt(nextX, this.py, this.pz)) {
+    const blockLedgeX = crouching && this.onGround && !this.hasSupportUnder(nextX, this.py, this.pz);
+    if (!blockLedgeX && !this.collidesAt(nextX, this.py, this.pz)) {
       this.px = nextX;
     } else if (
+      !blockLedgeX &&
       this.onGround &&
       !this.flying &&
       !this.collidesAt(nextX, this.py + 0.55, this.pz)
@@ -2528,9 +4434,11 @@ export class JohnnyCraftEngine {
     }
 
     const nextZ = this.pz + this.vz * dt;
-    if (!this.collidesAt(this.px, this.py, nextZ)) {
+    const blockLedgeZ = crouching && this.onGround && !this.hasSupportUnder(this.px, this.py, nextZ);
+    if (!blockLedgeZ && !this.collidesAt(this.px, this.py, nextZ)) {
       this.pz = nextZ;
     } else if (
+      !blockLedgeZ &&
       this.onGround &&
       !this.flying &&
       !this.collidesAt(this.px, this.py + 0.55, nextZ)
@@ -2549,23 +4457,48 @@ export class JohnnyCraftEngine {
       if (this.vy < 0) {
         const feetBlockY = Math.floor(nextY);
         this.py = this.getHighestSurfaceUnder(this.px, nextY, this.pz);
-        if (!wasOnGround && this.vy < -5.5) {
-          const under = this.getVoxel(Math.floor(this.px), feetBlockY, Math.floor(this.pz));
-          const biome = this.worldGen.getBiomeAt(this.px, this.pz);
-          this.audio.playLand(under, biome);
+        const cushionAtFeet = this.getVoxel(Math.floor(this.px), feetBlockY, Math.floor(this.pz));
+        const cushionJustBelow = this.getVoxel(
+          Math.floor(this.px),
+          Math.floor(this.py - 0.05),
+          Math.floor(this.pz),
+        );
+        const landedOnCushion =
+          cushionAtFeet === BlockId.Cushion || cushionJustBelow === BlockId.Cushion;
 
-          if (this.playMode === 'survival' && this.peakFallSpeed > 15.5) {
-            const dmg = Math.floor((this.peakFallSpeed - 13.5) * 0.72);
-            if (dmg > 0) this.applyDamage(dmg);
+        if (landedOnCushion) {
+          // Cushions completely negate fall damage and give a soft plush bounce
+          if (this.peakFallSpeed > 3.2) {
+            this.vy = Math.min(6.4, Math.max(2.6, this.peakFallSpeed * 0.48));
+            this.onGround = false;
+            this.peakFallSpeed = 0;
+            this.audio.playBounce();
+          } else {
+            this.vy = 0;
+            this.peakFallSpeed = 0;
+            this.onGround = true;
+            this.coyoteTimer = 0.11;
           }
+        } else {
+          if (!wasOnGround && this.vy < -5.5) {
+            const under = this.getVoxel(Math.floor(this.px), feetBlockY, Math.floor(this.pz));
+            const biome = this.worldGen.getBiomeAt(this.px, this.pz);
+            this.audio.playLand(under, biome);
+
+            if (this.playMode === 'survival' && this.peakFallSpeed > 15.5) {
+              const dmg = Math.floor((this.peakFallSpeed - 13.5) * 0.72);
+              if (dmg > 0) this.applyDamage(dmg);
+            }
+          }
+          this.peakFallSpeed = 0;
+          this.onGround = true;
+          this.coyoteTimer = 0.11;
+          this.vy = 0;
         }
-        this.peakFallSpeed = 0;
-        this.onGround = true;
-        this.coyoteTimer = 0.11;
       } else {
         this.py = Math.floor(nextY + PLAYER_HEIGHT) - PLAYER_HEIGHT - 0.001;
+        this.vy = 0;
       }
-      this.vy = 0;
     }
 
     if (this.py < VOID_RESPAWN_Y) {
@@ -2600,10 +4533,13 @@ export class JohnnyCraftEngine {
       this.bobPhase = 0;
     }
 
+    const targetEye = crouching ? 1.27 : PLAYER_EYE_HEIGHT;
+    this.currentEyeHeight = THREE.MathUtils.damp(this.currentEyeHeight, targetEye, 14, dt);
+
     this.camera.rotation.set(this.pitch, this.yaw, 0);
     this.camera.position.set(
       this.px + _right.x * bobX,
-      this.py + PLAYER_EYE_HEIGHT + bobY,
+      this.py + this.currentEyeHeight + bobY,
       this.pz + _right.z * bobX,
     );
 
@@ -2616,26 +4552,18 @@ export class JohnnyCraftEngine {
     this.currentTarget = this.raycastVoxel();
     if (this.currentTarget) {
       this.highlightBox.visible = true;
-      if (isSlabBlock(this.currentTarget.blockId)) {
-        const meta =
-          this.blockMeta.get(
-            `${this.currentTarget.x},${this.currentTarget.y},${this.currentTarget.z}`,
-          ) ?? 0;
-        const [x0, y0, z0, x1, y1, z1] = getSlabBounds(meta);
-        this.highlightBox.scale.set(x1 - x0, y1 - y0, z1 - z0);
-        this.highlightBox.position.set(
-          this.currentTarget.x + (x0 + x1) * 0.5,
-          this.currentTarget.y + (y0 + y1) * 0.5,
-          this.currentTarget.z + (z0 + z1) * 0.5,
-        );
-      } else {
-        this.highlightBox.scale.set(1, 1, 1);
-        this.highlightBox.position.set(
-          this.currentTarget.x + 0.5,
-          this.currentTarget.y + 0.5,
-          this.currentTarget.z + 0.5,
-        );
-      }
+      const [x0, y0, z0, x1, y1, z1] = this.getHighlightBounds(
+        this.currentTarget.x,
+        this.currentTarget.y,
+        this.currentTarget.z,
+        this.currentTarget.blockId,
+      );
+      this.highlightBox.scale.set(x1 - x0, y1 - y0, z1 - z0);
+      this.highlightBox.position.set(
+        this.currentTarget.x + (x0 + x1) * 0.5,
+        this.currentTarget.y + (y0 + y1) * 0.5,
+        this.currentTarget.z + (z0 + z1) * 0.5,
+      );
     } else {
       this.highlightBox.visible = false;
     }
@@ -2656,20 +4584,110 @@ export class JohnnyCraftEngine {
     this.crackMesh.visible = false;
   }
 
-  private updateSkyAnchors(): void {
+  private updateSkyAnchors(dt = 0): void {
+    if (this.mode === 'playing' && dt > 0) {
+      this.timeOfDay = (this.timeOfDay + dt / DAY_CYCLE_SECONDS) % 1;
+    }
+    this.isNightState = this.timeOfDay >= 0.54 && this.timeOfDay < 0.94;
+
+    const angle = this.timeOfDay * Math.PI * 2;
+    const sunElev = Math.sin(angle);
+    const sunHoriz = Math.cos(angle);
+    const dayFactor = smoothstep(-0.18, 0.24, sunElev);
+    const duskFactor = Math.max(0, 1 - Math.abs(sunElev) / 0.28);
+
+    // Sky dome + fog + background blending
+    _tmpColorA.setHex(NIGHT_ZENITH_HEX);
+    _tmpColorB.setHex(SKY_ZENITH_HEX);
+    this.skyUniforms.uZenith.value.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+
+    _tmpColorA.setHex(NIGHT_HORIZON_HEX);
+    _tmpColorB.setHex(SKY_HORIZON_HEX);
+    _tmpColorA.lerp(_tmpColorB, dayFactor);
+    _tmpColorC.setHex(DUSK_HORIZON_HEX);
+    this.skyUniforms.uHorizon.value.copy(_tmpColorA).lerp(_tmpColorC, duskFactor * 0.65);
+
+    _tmpColorA.setHex(NIGHT_VOID_HEX);
+    _tmpColorB.setHex(SKY_VOID_HEX);
+    this.skyUniforms.uVoid.value.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.skyUniforms.uHorizon.value);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.skyUniforms.uHorizon.value);
+      this.scene.fog.density = 0.0088 + (1 - dayFactor) * 0.0038;
+    }
+
+    // Hemisphere ambient lighting
+    _tmpColorA.setHex(0x28385e);
+    _tmpColorB.setHex(0x9ed1ff);
+    this.hemiLight.color.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+    _tmpColorA.setHex(0x161922);
+    _tmpColorB.setHex(0x7b6d52);
+    this.hemiLight.groundColor.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+    this.hemiLight.intensity = 0.30 + dayFactor * 0.62;
+
+    // Cloud tint
+    _tmpColorA.setHex(0x253048);
+    _tmpColorB.setHex(0xf6f9fc);
+    this.cloudsMat.color.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+    _tmpColorA.setHex(0x0c1424);
+    _tmpColorB.setHex(0xdcebf7);
+    this.cloudsMat.emissive.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+    this.cloudsMat.emissiveIntensity = 0.14 + dayFactor * 0.1;
+
+    // Sun & Moon opposite orbital arcs around the player
+    const orbitR = 190;
+    const tiltZ = 0.35;
+    const sx = sunHoriz * orbitR;
+    const sy = sunElev * orbitR;
+    const sz = sunHoriz * orbitR * tiltZ;
+
     this.skyDome.position.copy(this.camera.position);
     this.sunGroup.position.set(
-      this.camera.position.x + 115,
-      this.camera.position.y + 132,
-      this.camera.position.z + 78,
+      this.camera.position.x + sx,
+      this.camera.position.y + sy,
+      this.camera.position.z + sz,
     );
     this.sunGroup.lookAt(this.camera.position);
+    this.sunGroup.visible = sy > -24;
+
+    this.moonGroup.position.set(
+      this.camera.position.x - sx,
+      this.camera.position.y - sy,
+      this.camera.position.z - sz,
+    );
+    this.moonGroup.lookAt(this.camera.position);
+    this.moonGroup.visible = -sy > -24;
+
+    // Star dome fades in smoothly at dusk/night
+    this.starPoints.position.copy(this.camera.position);
+    this.starPoints.rotation.y = this.timeOfDay * 0.4;
+    const starAlpha = Math.max(0, Math.min(1, (1 - dayFactor) * 1.15 - 0.1));
+    this.starMaterial.opacity = starAlpha;
+    this.starPoints.visible = starAlpha > 0.02;
+
+    // Directional sun / moonlight
+    const isSunLit = sunElev >= -0.05;
+    if (isSunLit) {
+      _tmpColorA.setHex(0xffb56e);
+      _tmpColorB.setHex(0xfff1d4);
+      this.sunLight.color.copy(_tmpColorA).lerp(_tmpColorB, dayFactor);
+      this.sunLight.intensity = 0.35 + dayFactor * 1.5;
+    } else {
+      this.sunLight.color.setHex(0x9bb7e0);
+      this.sunLight.intensity = 0.38;
+    }
 
     if (!this.isSoftwareGl) {
       const snapX = Math.floor(this.camera.position.x / 4) * 4;
       const snapZ = Math.floor(this.camera.position.z / 4) * 4;
       this.sunLight.target.position.set(snapX, 28, snapZ);
-      this.sunLight.position.set(snapX + 52, 86, snapZ + 38);
+      const lx = isSunLit ? sunHoriz * 82 : -sunHoriz * 70;
+      const ly = Math.max(26, Math.abs(sunElev) * 95);
+      const lz = isSunLit ? sz * 0.45 : -sz * 0.45;
+      this.sunLight.position.set(snapX + lx, 28 + ly, snapZ + lz);
     }
   }
 
@@ -2678,6 +4696,10 @@ export class JohnnyCraftEngine {
     const match =
       this.uiScreen === 'inventory' || this.uiScreen === 'crafting_table'
         ? matchCraftingRecipe(this.craftGrid, this.craftGridSize)
+        : null;
+    const furnace =
+      this.uiScreen === 'furnace' && this.activeFurnaceKey
+        ? this.furnaces.get(this.activeFurnaceKey) ?? null
         : null;
 
     this.callbacks.onHudUpdate({
@@ -2691,13 +4713,28 @@ export class JohnnyCraftEngine {
       craftGrid: cloneSlots(this.craftGrid),
       craftGridSize: this.craftGridSize,
       craftResult: match ? { ...match.output } : null,
+      furnaceInput: furnace?.input ? { ...furnace.input } : null,
+      furnaceFuel: furnace?.fuel ? { ...furnace.fuel } : null,
+      furnaceOutput: furnace?.output ? { ...furnace.output } : null,
+      furnaceBurnRatio:
+        furnace && furnace.maxBurnTime > 0
+          ? Math.max(0, Math.min(1, furnace.burnTime / furnace.maxBurnTime))
+          : 0,
+      furnaceSmeltRatio: furnace ? Math.max(0, Math.min(1, furnace.smeltProgress)) : 0,
+      chestSlots: this.activeChestKey
+        ? cloneSlots(this.chests.get(this.activeChestKey) ?? Array.from({ length: 27 }, () => null))
+        : [],
+      ridingCart: this.ridingCartId !== null,
       heldStack: this.heldStack ? { ...this.heldStack } : null,
       inventoryOpen: this.uiScreen === 'inventory' || this.uiScreen === 'crafting_table',
       editingSignKey: this.editingSignKey,
       editingSignLines: [...this.editingSignLines] as [string, string, string, string],
+      editingSculptureKey: this.activeSculptureKey,
       logCount: this.getTotalItemCount(ItemId.Log),
       health: this.health,
       maxHealth: MAX_HEALTH,
+      hunger: this.hunger,
+      maxHunger: MAX_HUNGER,
       hurtFlash: this.hurtFlash,
       autoJump: this.autoJump,
       biome,
@@ -2714,6 +4751,16 @@ export class JohnnyCraftEngine {
       isMining: this.crackMesh.visible,
       swingSeq: this.swingSeq,
       contextLost: this.contextLost,
+      isNight: this.isNightState,
+      bedMessage: this.bedMessage,
+      crouching: this.crouching,
+      armorSlots: {
+        helmet: this.armorSlots.helmet ? { ...this.armorSlots.helmet } : null,
+        chestplate: this.armorSlots.chestplate ? { ...this.armorSlots.chestplate } : null,
+        leggings: this.armorSlots.leggings ? { ...this.armorSlots.leggings } : null,
+        boots: this.armorSlots.boots ? { ...this.armorSlots.boots } : null,
+      },
+      armorDefense: this.getArmorDefense(),
     });
   }
 
@@ -2763,12 +4810,32 @@ export class JohnnyCraftEngine {
       this.applyMenuCamera(dt);
     }
 
+    if (this.bedMessageTimer > 0) {
+      this.bedMessageTimer -= dt;
+      if (this.bedMessageTimer <= 0) {
+        this.bedMessage = '';
+        this.emitHud();
+      }
+    }
+
     this.streamChunks();
+    this.updateFurnaces(dt);
+    this.updateMinecarts(dt);
+    if (this.mode === 'playing') {
+      this.mobs.update(
+        dt,
+        this.px,
+        this.py,
+        this.pz,
+        this.isNightState,
+        this.playMode === 'survival',
+      );
+    }
     this.updateCloudMatrices(dt);
     this.updateParticles(dt);
     this.updateDroppedItems(dt);
     this.remotePlayers.update(dt);
-    this.updateSkyAnchors();
+    this.updateSkyAnchors(dt);
 
     if (!this.contextLost) {
       this.renderer.render(this.scene, this.camera);
@@ -2806,7 +4873,10 @@ export class JohnnyCraftEngine {
       return;
     }
 
-    if (this.uiScreen === 'sign_editor') {
+    if (this.uiScreen === 'sign_editor' || this.uiScreen === 'sculpture_editor') {
+      if (e.code === 'Escape' && this.uiScreen === 'sculpture_editor') {
+        this.closeUiScreen(true);
+      }
       return;
     }
 
@@ -2829,7 +4899,7 @@ export class JohnnyCraftEngine {
       return;
     }
 
-    if (e.code === 'KeyE' && !e.repeat) {
+    if (e.code === 'Tab' && !e.repeat) {
       e.preventDefault();
       this.toggleInventory();
       return;
@@ -2926,6 +4996,15 @@ export class JohnnyCraftEngine {
 
     if (this.pointerLocked) {
       if (e.button === 0) {
+        if (this.tryAttackMob()) {
+          return;
+        }
+        const hitCart = this.raycastMinecart();
+        if (hitCart) {
+          this.removeMinecart(hitCart.id, true);
+          this.swingSeq += 1;
+          return;
+        }
         if (this.playMode === 'creative') {
           if (this.currentTarget) this.completeBreakBlock(this.currentTarget, false);
         } else {
@@ -2964,6 +5043,17 @@ export class JohnnyCraftEngine {
 
       if (wasClick) {
         if (btn === 0) {
+          if (this.tryAttackMob()) {
+            this.requestLock();
+            return;
+          }
+          const hitCart = this.raycastMinecart();
+          if (hitCart) {
+            this.removeMinecart(hitCart.id, true);
+            this.swingSeq += 1;
+            this.requestLock();
+            return;
+          }
           if (this.playMode === 'creative' && this.currentTarget) {
             this.completeBreakBlock(this.currentTarget, false);
           }
@@ -3004,7 +5094,15 @@ export class JohnnyCraftEngine {
 
     this.exitLock();
     this.remotePlayers.dispose();
+    this.mobs.dispose();
     this.clearSigns();
+    this.flushPendingSculptureSaves();
+    this.clearSculptures();
+    this.sculptureMaterial.dispose();
+    this.clearMinecarts();
+    this.minecartOuterMat.dispose();
+    this.minecartInnerMat.dispose();
+    this.minecartWheelMat.dispose();
     this.signWoodMat.dispose();
     this.signBoardGeo.dispose();
     this.signPostGeo.dispose();
@@ -3025,8 +5123,10 @@ export class JohnnyCraftEngine {
     this.chunkMaterial.dispose();
     this.skyDome.geometry.dispose();
     (this.skyDome.material as THREE.Material).dispose();
+    this.starPoints.geometry.dispose();
+    this.starMaterial.dispose();
     this.cloudsMesh.geometry.dispose();
-    (this.cloudsMesh.material as THREE.Material).dispose();
+    this.cloudsMat.dispose();
     this.highlightBox.geometry.dispose();
     (this.highlightBox.material as THREE.Material).dispose();
     this.crackMesh.geometry.dispose();

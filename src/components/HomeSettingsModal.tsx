@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, LogIn, LogOut, Settings, X } from 'lucide-react';
 import { AVATAR_PALETTE, MAX_USERNAME_LEN } from '../firebase/authService';
-import { PlayMode } from '../voxel/constants';
 
 interface HomeSettingsModalProps {
   signedIn: boolean;
@@ -9,7 +8,6 @@ interface HomeSettingsModalProps {
   authBusy: boolean;
   username: string;
   avatarColor: string;
-  playMode: PlayMode;
   autoJump: boolean;
   soundEnabled: boolean;
   statusError: string | null;
@@ -18,7 +16,6 @@ interface HomeSettingsModalProps {
   onUsernameChange: (raw: string) => void;
   onSaveUsername: (raw: string) => Promise<void>;
   onAvatarColorChange: (color: string) => void;
-  onPlayModeChange: (mode: PlayMode) => void;
   onAutoJumpChange: (enabled: boolean) => void;
   onToggleSound: () => void;
   onClose: () => void;
@@ -30,7 +27,6 @@ export function HomeSettingsModal({
   authBusy,
   username,
   avatarColor,
-  playMode,
   autoJump,
   soundEnabled,
   statusError,
@@ -39,7 +35,6 @@ export function HomeSettingsModal({
   onUsernameChange,
   onSaveUsername,
   onAvatarColorChange,
-  onPlayModeChange,
   onAutoJumpChange,
   onToggleSound,
   onClose,
@@ -208,30 +203,6 @@ export function HomeSettingsModal({
           <h3 className="text-[11px] font-semibold tracking-wider text-white/50 uppercase">
             Game Preferences
           </h3>
-
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-white/85">Default mode</span>
-            <div className="flex items-center gap-1 rounded-lg border border-white/12 bg-black/30 p-0.5">
-              {(['survival', 'creative'] as const).map((m) => {
-                const active = playMode === m;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => onPlayModeChange(m)}
-                    aria-pressed={active}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-white text-[#10161e]'
-                        : 'text-white/70 hover:text-white'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs font-medium text-white/85">Auto-jump</span>

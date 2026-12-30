@@ -6,14 +6,14 @@ interface AvatarNode {
   username: string;
   color: string;
   group: THREE.Group;
-  head: THREE.Mesh;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
+  head: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
   nameSprite: THREE.Sprite;
   nameTex: THREE.CanvasTexture;
-  torsoMat: THREE.MeshStandardMaterial;
+  badgeMat: THREE.MeshBasicMaterial;
   targetX: number;
   targetY: number;
   targetZ: number;
@@ -49,16 +49,54 @@ function createNameTagTexture(username: string): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Classic Minecraft-style default player skin colors (Steve-inspired palette).
+ * Shared across multiplayer avatars and the inventory preview doll.
+ */
+export const DEFAULT_SKIN = {
+  skin: 0xd9a782,
+  hair: 0x4b2f1c,
+  shirt: 0x2ea0a8,
+  shirtShade: 0x23828a,
+  pants: 0x3b4880,
+  shoes: 0x56565c,
+  eyeWhite: 0xf4f4f4,
+  eyePupil: 0x4a3d8f,
+  mouth: 0x8f563b,
+};
+
 export class RemotePlayerRenderer {
   public readonly root = new THREE.Group();
   private readonly nodes = new Map<string, AvatarNode>();
 
-  // Shared geometries
-  private readonly headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-  private readonly torsoGeo = new THREE.BoxGeometry(0.5, 0.72, 0.28);
-  private readonly limbGeo = new THREE.BoxGeometry(0.24, 0.68, 0.24);
-  private readonly skinMat = new THREE.MeshStandardMaterial({ color: 0xe3b893, roughness: 0.85 });
-  private readonly pantsMat = new THREE.MeshStandardMaterial({ color: 0x3b4d71, roughness: 0.9 });
+  // Shared geometries for the classic blocky Minecraft default skin
+  private readonly unitBox = new THREE.BoxGeometry(1, 1, 1);
+  private readonly skinMat = new THREE.MeshStandardMaterial({ color: DEFAULT_SKIN.skin, roughness: 0.88 });
+  private readonly hairMat = new THREE.MeshStandardMaterial({ color: DEFAULT_SKIN.hair, roughness: 0.92 });
+  private readonly shirtMat = new THREE.MeshStandardMaterial({ color: DEFAULT_SKIN.shirt, roughness: 0.9 });
+  private readonly pantsMat = new THREE.MeshStandardMaterial({ color: DEFAULT_SKIN.pants, roughness: 0.92 });
+  private readonly shoesMat = new THREE.MeshStandardMaterial({ color: DEFAULT_SKIN.shoes, roughness: 0.9 });
+  private readonly eyeWhiteMat = new THREE.MeshBasicMaterial({ color: DEFAULT_SKIN.eyeWhite });
+  private readonly eyePupilMat = new THREE.MeshBasicMaterial({ color: DEFAULT_SKIN.eyePupil });
+  private readonly mouthMat = new THREE.MeshBasicMaterial({ color: DEFAULT_SKIN.mouth });
+
+  private addBox(
+    parent: THREE.Object3D,
+    sx: number,
+    sy: number,
+    sz: number,
+    px: number,
+    py: number,
+    pz: number,
+    mat: THREE.Material,
+  ): THREE.Mesh {
+    const m = new THREE.Mesh(this.unitBox, mat);
+    m.scale.set(sx, sy, sz);
+    m.position.set(px, py, pz);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  }
 
   public syncPlayers(players: RemotePlayerState[]): void {
     const seen = new Set<string>();
@@ -81,7 +119,7 @@ export class RemotePlayerRenderer {
         }
         if (node.color !== p.color) {
           node.color = p.color;
-          node.torsoMat.color.set(p.color);
+          node.badgeMat.color.set(p.color);
         }
         node.targetX = p.x;
         node.targetY = p.y;
@@ -131,7 +169,7 @@ export class RemotePlayerRenderer {
       );
       if (moveDist > 0.002) {
         node.walkPhase += Math.min(0.6, moveDist * 6.5);
-        const swing = Math.sin(node.walkPhase) * 0.55;
+        const swing = Math.sin(node.walkPhase) * 0.58;
         node.leftLeg.rotation.x = swing;
         node.rightLeg.rotation.x = -swing;
         node.leftArm.rotation.x = -swing * 0.85;
@@ -157,35 +195,57 @@ export class RemotePlayerRenderer {
     group.position.set(p.x, p.y, p.z);
     group.rotation.y = p.yaw;
 
-    const torsoMat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.88 });
+    // Classic Minecraft default skin proportions (total height ~1.82)
+    // Legs pivot at hip (y = 0.68)
+    const leftLeg = new THREE.Group();
+    leftLeg.position.set(-0.125, 0.68, 0);
+    this.addBox(leftLeg, 0.24, 0.56, 0.24, 0, -0.28, 0, this.pantsMat);
+    this.addBox(leftLeg, 0.24, 0.12, 0.24, 0, -0.62, 0, this.shoesMat);
 
-    const leftLeg = new THREE.Mesh(this.limbGeo, this.pantsMat);
-    leftLeg.position.set(-0.13, 0.34, 0);
-    const rightLeg = new THREE.Mesh(this.limbGeo, this.pantsMat);
-    rightLeg.position.set(0.13, 0.34, 0);
+    const rightLeg = new THREE.Group();
+    rightLeg.position.set(0.125, 0.68, 0);
+    this.addBox(rightLeg, 0.24, 0.56, 0.24, 0, -0.28, 0, this.pantsMat);
+    this.addBox(rightLeg, 0.24, 0.12, 0.24, 0, -0.62, 0, this.shoesMat);
 
-    const torso = new THREE.Mesh(this.torsoGeo, torsoMat);
-    torso.position.set(0, 1.04, 0);
+    // Torso (teal tunic)
+    this.addBox(group, 0.5, 0.68, 0.26, 0, 1.02, 0, this.shirtMat);
+    // Tiny collar skin notch
+    this.addBox(group, 0.18, 0.06, 0.02, 0, 1.33, -0.132, this.skinMat);
+    // Player avatar color dot badge on chest (preserves chosen player color)
+    const badgeMat = new THREE.MeshBasicMaterial({ color: p.color });
+    this.addBox(group, 0.1, 0.1, 0.02, 0.14, 1.2, -0.135, badgeMat);
 
-    const leftArm = new THREE.Mesh(this.limbGeo, torsoMat);
-    leftArm.position.set(-0.37, 1.06, 0);
-    const rightArm = new THREE.Mesh(this.limbGeo, torsoMat);
-    rightArm.position.set(0.37, 1.06, 0);
+    // Arms pivot at shoulder (y = 1.32) with teal short sleeves + skin forearms
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.37, 1.32, 0);
+    this.addBox(leftArm, 0.23, 0.24, 0.23, 0, -0.12, 0, this.shirtMat);
+    this.addBox(leftArm, 0.22, 0.44, 0.22, 0, -0.46, 0, this.skinMat);
 
-    const head = new THREE.Mesh(this.headGeo, this.skinMat);
-    head.position.set(0, 1.65, 0);
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.37, 1.32, 0);
+    this.addBox(rightArm, 0.23, 0.24, 0.23, 0, -0.12, 0, this.shirtMat);
+    this.addBox(rightArm, 0.22, 0.44, 0.22, 0, -0.46, 0, this.skinMat);
 
-    // Simple pixel eyes on front (-Z, matching player camera forward direction)
-    const eyeGeo = new THREE.PlaneGeometry(0.09, 0.09);
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1d232b });
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeL.position.set(-0.11, 0.02, -0.254);
-    eyeL.rotation.y = Math.PI;
-    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeR.position.set(0.11, 0.02, -0.254);
-    eyeR.rotation.y = Math.PI;
-    head.add(eyeL, eyeR);
+    // Head pivots at neck (y = 1.36) facing -Z (matching player forward camera)
+    const head = new THREE.Group();
+    head.position.set(0, 1.36, 0);
+    // Base skin head cube
+    this.addBox(head, 0.48, 0.48, 0.48, 0, 0.24, 0, this.skinMat);
+    // Hair cap (top + back + bangs + sideburns)
+    this.addBox(head, 0.5, 0.14, 0.5, 0, 0.43, 0, this.hairMat);
+    this.addBox(head, 0.5, 0.28, 0.12, 0, 0.24, 0.19, this.hairMat);
+    this.addBox(head, 0.12, 0.1, 0.04, -0.19, 0.34, -0.235, this.hairMat);
+    this.addBox(head, 0.12, 0.1, 0.04, 0.19, 0.34, -0.235, this.hairMat);
+    // Eyes (white + indigo pupil) on front face (-Z)
+    this.addBox(head, 0.12, 0.06, 0.02, -0.11, 0.24, -0.244, this.eyeWhiteMat);
+    this.addBox(head, 0.06, 0.06, 0.022, -0.09, 0.24, -0.246, this.eyePupilMat);
+    this.addBox(head, 0.12, 0.06, 0.02, 0.11, 0.24, -0.244, this.eyeWhiteMat);
+    this.addBox(head, 0.06, 0.06, 0.022, 0.09, 0.24, -0.246, this.eyePupilMat);
+    // Nose & mouth
+    this.addBox(head, 0.1, 0.06, 0.02, 0, 0.18, -0.244, this.mouthMat);
+    this.addBox(head, 0.18, 0.05, 0.02, 0, 0.11, -0.244, this.mouthMat);
 
+    // Floating nametag sprite
     const nameTex = createNameTagTexture(p.username);
     const nameMat = new THREE.SpriteMaterial({
       map: nameTex,
@@ -193,10 +253,10 @@ export class RemotePlayerRenderer {
       depthTest: false,
     });
     const nameSprite = new THREE.Sprite(nameMat);
-    nameSprite.position.set(0, 2.28, 0);
+    nameSprite.position.set(0, 2.24, 0);
     nameSprite.scale.set(2.1, 0.4, 1);
 
-    group.add(leftLeg, rightLeg, torso, leftArm, rightArm, head, nameSprite);
+    group.add(leftLeg, rightLeg, leftArm, rightArm, head, nameSprite);
 
     return {
       uid: p.uid,
@@ -210,7 +270,7 @@ export class RemotePlayerRenderer {
       rightArm,
       nameSprite,
       nameTex,
-      torsoMat,
+      badgeMat,
       targetX: p.x,
       targetY: p.y,
       targetZ: p.z,
@@ -223,23 +283,21 @@ export class RemotePlayerRenderer {
 
   private destroyAvatar(node: AvatarNode): void {
     this.root.remove(node.group);
-    node.torsoMat.dispose();
+    node.badgeMat.dispose();
     node.nameTex.dispose();
     node.nameSprite.material.dispose();
-    node.head.children.forEach((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        (child.material as THREE.Material).dispose();
-      }
-    });
   }
 
   public dispose(): void {
     this.clear();
-    this.headGeo.dispose();
-    this.torsoGeo.dispose();
-    this.limbGeo.dispose();
+    this.unitBox.dispose();
     this.skinMat.dispose();
+    this.hairMat.dispose();
+    this.shirtMat.dispose();
     this.pantsMat.dispose();
+    this.shoesMat.dispose();
+    this.eyeWhiteMat.dispose();
+    this.eyePupilMat.dispose();
+    this.mouthMat.dispose();
   }
 }

@@ -107,11 +107,11 @@ export function createSignMesh(
   } else {
     // Standing post sign on ground with readable text on both sides
     const post = new THREE.Mesh(sharedPostGeo, sharedWoodMat);
-    post.position.set(0, 0.34, 0);
+    post.position.set(0, 0.25, 0);
     board.position.set(0, 0.72, 0);
-    frontFace.position.set(0, 0.72, 0.047);
+    frontFace.position.set(0, 0.72, 0.044);
     const backFace = new THREE.Mesh(sharedFaceGeo, faceMat);
-    backFace.position.set(0, 0.72, -0.047);
+    backFace.position.set(0, 0.72, -0.044);
     backFace.rotation.y = Math.PI;
     group.add(post);
     group.add(board);

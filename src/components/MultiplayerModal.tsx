@@ -49,7 +49,6 @@ export function MultiplayerModal({
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
   const [newSeedName, setNewSeedName] = useState('');
-  const [newMode, setNewMode] = useState<PlayMode>('survival');
   const [newPublic, setNewPublic] = useState(true);
 
   const handleJoinSubmit = (e: FormEvent) => {
@@ -69,7 +68,7 @@ export function MultiplayerModal({
       id,
       name,
       seed,
-      playMode: newMode,
+      playMode: 'survival',
       isPublic: newPublic,
     });
     setShowCreate(false);
@@ -132,7 +131,7 @@ export function MultiplayerModal({
                     <div className="text-xs font-semibold text-[#a7ebb1]">Connected</div>
                     <div className="text-sm font-bold text-white">{activeWorld.name}</div>
                     <div className="font-mono text-[11px] text-white/65">
-                      Code: {activeWorld.id} · Seed {activeWorld.seed} · {activeWorld.playMode}
+                      Code: {activeWorld.id} · Seed {activeWorld.seed}
                     </div>
                   </div>
                   <button
@@ -229,14 +228,6 @@ export function MultiplayerModal({
                       aria-label="Seed name (alphanumeric)"
                       className="min-w-0 flex-1 border border-white/15 bg-black/30 px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
                     />
-                    <select
-                      value={newMode}
-                      onChange={(e) => setNewMode(e.target.value as PlayMode)}
-                      className="border border-white/15 bg-[#10141a] px-2 py-1.5 text-xs text-white focus:outline-none"
-                    >
-                      <option value="survival">Survival</option>
-                      <option value="creative">Creative</option>
-                    </select>
                     <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-white/80">
                       <input
                         type="checkbox"
@@ -289,7 +280,7 @@ export function MultiplayerModal({
                             <span className="truncate">{w.name}</span>
                           </div>
                           <div className="truncate font-mono text-[10px] text-white/55">
-                            {w.id} · Seed {w.seed} · {w.playMode}
+                            {w.id} · Seed {w.seed}
                           </div>
                         </div>
                         <button

@@ -16,6 +16,9 @@ interface HotbarProps {
   icons: ItemIcons;
   health: number;
   maxHealth: number;
+  hunger?: number;
+  maxHunger?: number;
+  armorDefense?: number;
 }
 
 export function getItemFallbackColor(id: ItemId): string {
@@ -36,6 +39,7 @@ export function getItemFallbackColor(id: ItemId): string {
     case ItemId.OakSlab:
     case ItemId.OakStairs:
     case ItemId.CraftingTable:
+    case ItemId.Chest:
     case ItemId.Sign:
       return 'bg-[#b28850]';
     case ItemId.Leaves:
@@ -49,7 +53,49 @@ export function getItemFallbackColor(id: ItemId): string {
     case ItemId.StoneStairs:
     case ItemId.StonePickaxe:
     case ItemId.StoneSword:
+    case ItemId.StoneShovel:
+    case ItemId.StoneHoe:
+    case ItemId.Furnace:
       return 'bg-[#8c9096]';
+    case ItemId.IronOre:
+    case ItemId.RawIron:
+      return 'bg-[#b39a82]';
+    case ItemId.IronIngot:
+    case ItemId.Rail:
+    case ItemId.Minecart:
+    case ItemId.IronShovel:
+    case ItemId.IronHoe:
+      return 'bg-[#cfd6df]';
+    case ItemId.Cushion:
+      return 'bg-[#c9473e]';
+    case ItemId.OakDoor:
+    case ItemId.WoodenShovel:
+    case ItemId.WoodenHoe:
+    case ItemId.WoodenAxe:
+      return 'bg-[#a67c46]';
+    case ItemId.StoneAxe:
+      return 'bg-[#8c9096]';
+    case ItemId.IronAxe:
+      return 'bg-[#cfd6df]';
+    case ItemId.CoalOre:
+    case ItemId.Coal:
+      return 'bg-[#2a2e34]';
+    case ItemId.Clay:
+    case ItemId.Sculpture:
+      return 'bg-[#9aa4b2]';
+    case ItemId.Wool:
+      return 'bg-[#f2f0ea]';
+    case ItemId.Bed:
+      return 'bg-[#c9473e]';
+    case ItemId.Porkchop:
+      return 'bg-[#e38a94]';
+    case ItemId.CookedPorkchop:
+      return 'bg-[#a66d4a]';
+    case ItemId.IronHelmet:
+    case ItemId.IronChestplate:
+    case ItemId.IronLeggings:
+    case ItemId.IronBoots:
+      return 'bg-[#c2cad6]';
   }
 }
 
@@ -83,6 +129,68 @@ function HeartIcon({ state }: { state: 'full' | 'half' | 'empty' }) {
       )}
       {state !== 'empty' && (
         <rect x="4" y="4" width="2" height="1.5" rx="0.5" fill="rgba(255,255,255,0.48)" />
+      )}
+    </svg>
+  );
+}
+
+function ArmorIcon({ state }: { state: 'full' | 'half' | 'empty' }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.5L2.5 3.6V8.2C2.5 11.4 4.8 13.7 8 14.8C11.2 13.7 13.5 11.4 13.5 8.2V3.6L8 1.5Z"
+        fill="rgba(16, 20, 26, 0.85)"
+        stroke="rgba(10, 12, 16, 0.95)"
+        strokeWidth="1.2"
+      />
+      {state === 'full' && (
+        <path
+          d="M8 2.6L3.6 4.3V8.1C3.6 10.6 5.4 12.6 8 13.6C10.6 12.6 12.4 10.6 12.4 8.1V4.3L8 2.6Z"
+          fill="#d2dae6"
+        />
+      )}
+      {state === 'half' && (
+        <path
+          d="M8 2.6L3.6 4.3V8.1C3.6 10.6 5.4 12.6 8 13.6V2.6Z"
+          fill="#d2dae6"
+        />
+      )}
+      {state !== 'empty' && (
+        <rect x="4.8" y="4.7" width="1.8" height="3.2" fill="rgba(255,255,255,0.55)" />
+      )}
+    </svg>
+  );
+}
+
+function DrumstickIcon({ state }: { state: 'full' | 'half' | 'empty' }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {/* Bone + meat silhouette */}
+      <path
+        d="M5.5 2.3C8.2 1.2 12 2.4 13.3 5.2C14.3 7.4 13.3 10.1 11.1 11.2C9.6 11.9 8.1 11.7 7.1 11.1L4.6 13.6C4.2 14.3 3.2 14.5 2.5 14C1.9 13.5 1.9 12.6 2.4 12.1C2 11.4 2.2 10.5 2.9 10.1C3.3 9.9 3.8 9.9 4.2 10.1L5.8 8.5C4.1 6.7 3.8 3.1 5.5 2.3Z"
+        fill="rgba(16, 20, 26, 0.85)"
+        stroke="rgba(10, 12, 16, 0.95)"
+        strokeWidth="1.2"
+      />
+      {state !== 'empty' && (
+        <>
+          <path
+            d="M6.1 9.6L3.6 12.1C3.3 12.4 3.4 12.9 3.8 13.1C4.1 13.2 4.4 13.1 4.6 12.8L7.1 10.3L6.1 9.6Z"
+            fill="#e8e2d4"
+          />
+          {state === 'full' ? (
+            <path
+              d="M6.1 3.3C8.2 2.5 11.2 3.4 12.2 5.6C13 7.4 12.2 9.4 10.4 10.3C9 11 7.3 10.5 6.2 9.1C5.1 7.6 4.7 3.9 6.1 3.3Z"
+              fill="#b86b35"
+            />
+          ) : (
+            <path
+              d="M6.1 3.3C7.2 2.9 8.4 3 9.4 3.5V10.6C8.1 10.7 7 10.1 6.2 9.1C5.1 7.6 4.7 3.9 6.1 3.3Z"
+              fill="#b86b35"
+            />
+          )}
+          <ellipse cx="8.2" cy="5.4" rx="1.6" ry="0.9" fill="rgba(255,220,175,0.45)" transform="rotate(-20 8.2 5.4)" />
+        </>
       )}
     </svg>
   );
@@ -137,6 +245,13 @@ export function BlockSlotGlyph({
         </span>
       )}
 
+      {slot.sculptureData && (
+        <span
+          className="pointer-events-none absolute top-[3px] right-[3px] h-[6px] w-[6px] rounded-full border border-black/80 bg-[#7dd3fc]"
+          aria-hidden="true"
+        />
+      )}
+
       {showCount && slot.count > 1 && (
         <span
           className="pointer-events-none absolute right-[3px] bottom-[2px] font-mono text-[11px] font-bold leading-none text-white tabular-nums select-none"
@@ -163,8 +278,12 @@ export function Hotbar({
   icons,
   health,
   maxHealth,
+  hunger = 20,
+  maxHunger = 20,
+  armorDefense = 0,
 }: HotbarProps) {
   const heartCount = Math.floor(maxHealth / 2);
+  const drumstickCount = Math.floor(maxHunger / 2);
   const dragStateRef = useRef<{
     slotIndex: number;
     startX: number;
@@ -239,17 +358,49 @@ export function Hotbar({
   };
 
   return (
-    <div className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-col items-start gap-1.5 max-w-[96vw]">
+    <div className="pointer-events-auto fixed bottom-3 sm:bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-col items-stretch gap-1.5 max-w-[96vw]">
       {playMode === 'survival' && (
-        <div
-          className="flex items-center gap-[3px] px-0.5"
-          aria-label={`Health ${health} of ${maxHealth}`}
-        >
-          {Array.from({ length: heartCount }, (_, i) => {
-            const hp = health - i * 2;
-            const state: 'full' | 'half' | 'empty' = hp >= 2 ? 'full' : hp === 1 ? 'half' : 'empty';
-            return <HeartIcon key={i} state={state} />;
-          })}
+        <div className="flex items-end justify-between gap-3 px-0.5">
+          {/* Left: Armor shield bar (when wearing armor) + Health hearts */}
+          <div className="flex flex-col items-start gap-1">
+            {armorDefense > 0 && (
+              <div
+                className="flex items-center gap-[3px] sm:gap-[4px]"
+                aria-label={`Armor ${armorDefense} of 20`}
+              >
+                {Array.from({ length: 10 }, (_, i) => {
+                  const pts = armorDefense - i * 2;
+                  const state: 'full' | 'half' | 'empty' =
+                    pts >= 2 ? 'full' : pts === 1 ? 'half' : 'empty';
+                  return <ArmorIcon key={i} state={state} />;
+                })}
+              </div>
+            )}
+            <div
+              className="flex items-center gap-[2px] sm:gap-[3px]"
+              aria-label={`Health ${health} of ${maxHealth}`}
+            >
+              {Array.from({ length: heartCount }, (_, i) => {
+                const hp = health - i * 2;
+                const state: 'full' | 'half' | 'empty' = hp >= 2 ? 'full' : hp === 1 ? 'half' : 'empty';
+                return <HeartIcon key={i} state={state} />;
+              })}
+            </div>
+          </div>
+
+          {/* Right: Hunger drumstick bar (classic Minecraft right-to-left fill) */}
+          <div
+            className="flex items-center gap-[2px] sm:gap-[3px]"
+            aria-label={`Hunger ${hunger} of ${maxHunger}`}
+          >
+            {Array.from({ length: drumstickCount }, (_, i) => {
+              const rev = drumstickCount - 1 - i;
+              const val = hunger - rev * 2;
+              const state: 'full' | 'half' | 'empty' =
+                val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
+              return <DrumstickIcon key={i} state={state} />;
+            })}
+          </div>
         </div>
       )}
 

@@ -155,7 +155,326 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     ],
     needsTable: true,
   },
+  {
+    id: 'furnace',
+    label: 'Furnace',
+    output: ItemId.Furnace,
+    count: 1,
+    width: 3,
+    height: 3,
+    pattern: [
+      ItemId.Stone, ItemId.Stone, ItemId.Stone,
+      ItemId.Stone, null, ItemId.Stone,
+      ItemId.Stone, ItemId.Stone, ItemId.Stone,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'wooden_shovel',
+    label: 'Wooden Shovel',
+    output: ItemId.WoodenShovel,
+    count: 1,
+    width: 1,
+    height: 3,
+    pattern: [ItemId.Wood, ItemId.Stick, ItemId.Stick],
+    needsTable: true,
+  },
+  {
+    id: 'stone_shovel',
+    label: 'Stone Shovel',
+    output: ItemId.StoneShovel,
+    count: 1,
+    width: 1,
+    height: 3,
+    pattern: [ItemId.Stone, ItemId.Stick, ItemId.Stick],
+    needsTable: true,
+  },
+  {
+    id: 'iron_shovel',
+    label: 'Iron Shovel',
+    output: ItemId.IronShovel,
+    count: 1,
+    width: 1,
+    height: 3,
+    pattern: [ItemId.IronIngot, ItemId.Stick, ItemId.Stick],
+    needsTable: true,
+  },
+  {
+    id: 'wooden_hoe',
+    label: 'Wooden Hoe',
+    output: ItemId.WoodenHoe,
+    count: 1,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.Wood, ItemId.Wood,
+      null, ItemId.Stick,
+      null, ItemId.Stick,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'stone_hoe',
+    label: 'Stone Hoe',
+    output: ItemId.StoneHoe,
+    count: 1,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.Stone, ItemId.Stone,
+      null, ItemId.Stick,
+      null, ItemId.Stick,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'iron_hoe',
+    label: 'Iron Hoe',
+    output: ItemId.IronHoe,
+    count: 1,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.IronIngot, ItemId.IronIngot,
+      null, ItemId.Stick,
+      null, ItemId.Stick,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'rail',
+    label: 'Rail',
+    output: ItemId.Rail,
+    count: 16,
+    width: 3,
+    height: 3,
+    pattern: [
+      ItemId.IronIngot, null, ItemId.IronIngot,
+      ItemId.IronIngot, ItemId.Stick, ItemId.IronIngot,
+      ItemId.IronIngot, null, ItemId.IronIngot,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'minecart',
+    label: 'Minecart',
+    output: ItemId.Minecart,
+    count: 1,
+    width: 3,
+    height: 2,
+    pattern: [
+      ItemId.IronIngot, null, ItemId.IronIngot,
+      ItemId.IronIngot, ItemId.IronIngot, ItemId.IronIngot,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'cushion',
+    label: 'Cushion',
+    output: ItemId.Cushion,
+    count: 3,
+    width: 3,
+    height: 2,
+    pattern: [
+      ItemId.Leaves, ItemId.Leaves, ItemId.Leaves,
+      ItemId.Wood, ItemId.Wood, ItemId.Wood,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'oak_door',
+    label: 'Oak Door',
+    output: ItemId.OakDoor,
+    count: 3,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.Wood, ItemId.Wood,
+      ItemId.Wood, ItemId.Wood,
+      ItemId.Wood, ItemId.Wood,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'sculpture',
+    label: 'Sculpture',
+    output: ItemId.Sculpture,
+    count: 1,
+    width: 2,
+    height: 2,
+    pattern: [
+      ItemId.Clay, ItemId.Clay,
+      ItemId.Clay, ItemId.Clay,
+    ],
+    needsTable: false,
+  },
+  {
+    id: 'wooden_axe',
+    label: 'Wooden Axe',
+    output: ItemId.WoodenAxe,
+    count: 1,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.Wood, ItemId.Wood,
+      ItemId.Wood, ItemId.Stick,
+      null, ItemId.Stick,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'stone_axe',
+    label: 'Stone Axe',
+    output: ItemId.StoneAxe,
+    count: 1,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.Stone, ItemId.Stone,
+      ItemId.Stone, ItemId.Stick,
+      null, ItemId.Stick,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'iron_axe',
+    label: 'Iron Axe',
+    output: ItemId.IronAxe,
+    count: 1,
+    width: 2,
+    height: 3,
+    pattern: [
+      ItemId.IronIngot, ItemId.IronIngot,
+      ItemId.IronIngot, ItemId.Stick,
+      null, ItemId.Stick,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'bed',
+    label: 'Red Bed',
+    output: ItemId.Bed,
+    count: 1,
+    width: 3,
+    height: 2,
+    pattern: [
+      ItemId.Wool, ItemId.Wool, ItemId.Wool,
+      ItemId.Wood, ItemId.Wood, ItemId.Wood,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'iron_helmet',
+    label: 'Iron Helmet',
+    output: ItemId.IronHelmet,
+    count: 1,
+    width: 3,
+    height: 2,
+    pattern: [
+      ItemId.IronIngot, ItemId.IronIngot, ItemId.IronIngot,
+      ItemId.IronIngot, null, ItemId.IronIngot,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'iron_chestplate',
+    label: 'Iron Chestplate',
+    output: ItemId.IronChestplate,
+    count: 1,
+    width: 3,
+    height: 3,
+    pattern: [
+      ItemId.IronIngot, null, ItemId.IronIngot,
+      ItemId.IronIngot, ItemId.IronIngot, ItemId.IronIngot,
+      ItemId.IronIngot, ItemId.IronIngot, ItemId.IronIngot,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'iron_leggings',
+    label: 'Iron Leggings',
+    output: ItemId.IronLeggings,
+    count: 1,
+    width: 3,
+    height: 3,
+    pattern: [
+      ItemId.IronIngot, ItemId.IronIngot, ItemId.IronIngot,
+      ItemId.IronIngot, null, ItemId.IronIngot,
+      ItemId.IronIngot, null, ItemId.IronIngot,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'iron_boots',
+    label: 'Iron Boots',
+    output: ItemId.IronBoots,
+    count: 1,
+    width: 3,
+    height: 2,
+    pattern: [
+      ItemId.IronIngot, null, ItemId.IronIngot,
+      ItemId.IronIngot, null, ItemId.IronIngot,
+    ],
+    needsTable: true,
+  },
+  {
+    id: 'chest',
+    label: 'Chest',
+    output: ItemId.Chest,
+    count: 1,
+    width: 3,
+    height: 3,
+    pattern: [
+      ItemId.Wood, ItemId.Wood, ItemId.Wood,
+      ItemId.Wood, null, ItemId.Wood,
+      ItemId.Wood, ItemId.Wood, ItemId.Wood,
+    ],
+    needsTable: true,
+  },
 ];
+
+export const FURNACE_SMELT_SECONDS = 3.2;
+
+export function getSmeltResult(itemId: ItemId): ItemId | null {
+  switch (itemId) {
+    case ItemId.RawIron:
+    case ItemId.IronOre:
+      return ItemId.IronIngot;
+    case ItemId.Porkchop:
+      return ItemId.CookedPorkchop;
+    default:
+      return null;
+  }
+}
+
+export function getFuelBurnSeconds(itemId: ItemId): number {
+  switch (itemId) {
+    case ItemId.Coal:
+      return 28;
+    case ItemId.Wood:
+    case ItemId.Log:
+    case ItemId.CraftingTable:
+    case ItemId.OakStairs:
+      return 12;
+    case ItemId.OakDoor:
+    case ItemId.Sign:
+      return 9;
+    case ItemId.OakSlab:
+    case ItemId.Cushion:
+    case ItemId.Wool:
+      return 6;
+    case ItemId.Stick:
+    case ItemId.Leaves:
+    case ItemId.WoodenPickaxe:
+    case ItemId.WoodenAxe:
+    case ItemId.WoodenSword:
+    case ItemId.WoodenShovel:
+    case ItemId.WoodenHoe:
+      return 4.5;
+    default:
+      return 0;
+  }
+}
 
 export interface CraftMatch {
   recipeId: string;
