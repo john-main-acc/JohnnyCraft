@@ -157,7 +157,7 @@ const INITIAL_HUD: HudSnapshot = {
   uiScreen: 'none',
   playMode: 'survival',
   pointerLocked: false,
-  seed: 42069,
+  seed: 69420,
   selectedSlot: 0,
   slots: Array.from({ length: INVENTORY_SIZE }, () => null),
   craftGrid: Array.from({ length: 4 }, () => null),
