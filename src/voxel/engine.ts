@@ -315,6 +315,123 @@ function cloneSlots(slots: Array<InventorySlot | null>): Array<InventorySlot | n
   return slots.map((slot) => (slot ? { ...slot } : null));
 }
 
+interface LootEntry {
+  itemId: ItemId;
+  min: number;
+  max: number;
+  weight: number;
+  unique?: boolean;
+}
+
+const HOUSE_FOOD_LOOT: LootEntry[] = [
+  { itemId: ItemId.Porkchop, min: 2, max: 5, weight: 6 },
+  { itemId: ItemId.CookedPorkchop, min: 1, max: 4, weight: 5 },
+];
+
+const HOUSE_LOOT_TABLE: LootEntry[] = [
+  { itemId: ItemId.Wood, min: 6, max: 20, weight: 10 },
+  { itemId: ItemId.Log, min: 3, max: 10, weight: 8 },
+  { itemId: ItemId.Stick, min: 4, max: 12, weight: 8 },
+  { itemId: ItemId.Coal, min: 2, max: 10, weight: 9 },
+  { itemId: ItemId.RawIron, min: 1, max: 5, weight: 7 },
+  { itemId: ItemId.IronIngot, min: 1, max: 4, weight: 5 },
+  { itemId: ItemId.Wool, min: 2, max: 6, weight: 6 },
+  { itemId: ItemId.Clay, min: 3, max: 10, weight: 5 },
+  { itemId: ItemId.Porkchop, min: 1, max: 4, weight: 5 },
+  { itemId: ItemId.CookedPorkchop, min: 1, max: 3, weight: 4 },
+  { itemId: ItemId.Rail, min: 4, max: 12, weight: 4 },
+  { itemId: ItemId.Sign, min: 1, max: 3, weight: 4 },
+  { itemId: ItemId.Cushion, min: 1, max: 3, weight: 3 },
+  { itemId: ItemId.OakDoor, min: 1, max: 2, weight: 3 },
+  { itemId: ItemId.StonePickaxe, min: 1, max: 1, weight: 3, unique: true },
+  { itemId: ItemId.StoneSword, min: 1, max: 1, weight: 3, unique: true },
+  { itemId: ItemId.StoneAxe, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.StoneShovel, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.IronAxe, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.IronShovel, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.IronHoe, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.IronHelmet, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.IronChestplate, min: 1, max: 1, weight: 1, unique: true },
+  { itemId: ItemId.IronLeggings, min: 1, max: 1, weight: 1, unique: true },
+  { itemId: ItemId.IronBoots, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.Minecart, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.Bed, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.Furnace, min: 1, max: 1, weight: 2, unique: true },
+  { itemId: ItemId.Sculpture, min: 1, max: 1, weight: 2, unique: true },
+];
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickWeightedLoot(entries: LootEntry[], rng: () => number, used: Set<ItemId>): LootEntry | null {
+  const pool = entries.filter((e) => !used.has(e.itemId));
+  if (pool.length === 0) return null;
+  let total = 0;
+  for (const e of pool) total += e.weight;
+  let roll = rng() * total;
+  for (const e of pool) {
+    roll -= e.weight;
+    if (roll <= 0) return e;
+  }
+  return pool[pool.length - 1];
+}
+
+function populateHouseChestLoot(
+  chestSlots: Array<InventorySlot | null>,
+  worldSeed: number,
+  sessionSalt: number,
+  wx: number,
+  wy: number,
+  wz: number,
+): void {
+  const h =
+    Math.imul(worldSeed | 0, 1597334677) ^
+    Math.imul(sessionSalt | 0, 2246822519) ^
+    Math.imul(wx | 0, 374761393) ^
+    Math.imul(wy | 0, 668265263) ^
+    Math.imul(wz | 0, 2147483647);
+  const rng = mulberry32(h);
+
+  const slotOrder = Array.from({ length: chestSlots.length }, (_, i) => i);
+  for (let i = slotOrder.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = slotOrder[i];
+    slotOrder[i] = slotOrder[j];
+    slotOrder[j] = tmp;
+  }
+
+  const stackCount = 4 + Math.floor(rng() * 5); // 4..8 distinct stacks per chest
+  const usedItems = new Set<ItemId>();
+  let slotCursor = 0;
+
+  // Guarantee at least one food stack per house chest
+  const food = pickWeightedLoot(HOUSE_FOOD_LOOT, rng, usedItems);
+  if (food && slotCursor < slotOrder.length) {
+    usedItems.add(food.itemId);
+    const maxStack = ITEM_DEFS[food.itemId].maxStack;
+    const count = Math.min(maxStack, food.min + Math.floor(rng() * (food.max - food.min + 1)));
+    chestSlots[slotOrder[slotCursor++]] = makeSlot(food.itemId, count);
+  }
+
+  while (slotCursor < stackCount && slotCursor < slotOrder.length) {
+    const pick = pickWeightedLoot(HOUSE_LOOT_TABLE, rng, usedItems);
+    if (!pick) break;
+    usedItems.add(pick.itemId);
+    const maxStack = ITEM_DEFS[pick.itemId].maxStack;
+    const count = pick.unique
+      ? 1
+      : Math.min(maxStack, pick.min + Math.floor(rng() * (pick.max - pick.min + 1)));
+    chestSlots[slotOrder[slotCursor++]] = makeSlot(pick.itemId, count);
+  }
+}
+
 function isContextSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -400,6 +517,7 @@ export class JohnnyCraftEngine {
   private readonly chests = new Map<string, Array<InventorySlot | null>>();
   private activeChestKey: string | null = null;
   private readonly initializedHouses = new Set<string>();
+  private lootSessionSalt = Math.floor(Math.random() * 0xffffffff);
 
   // Shared 3D minecart resources
   private readonly minecartGroupRoot: THREE.Group;
@@ -1843,6 +1961,7 @@ export class JohnnyCraftEngine {
     this.chests.clear();
     this.activeChestKey = null;
     this.initializedHouses.clear();
+    this.lootSessionSalt = Math.floor(Math.random() * 0xffffffff);
     this.clearDroppedItems();
     this.mobs.clear();
     this.blockMeta.clear();
@@ -3094,12 +3213,14 @@ export class JohnnyCraftEngine {
 
       const chestSlots = this.getOrCreateChest(h.chestX, h.chestY, h.chestZ);
       if (!chestSlots.some(Boolean)) {
-        chestSlots[0] = makeSlot(ItemId.Porkchop, 4);
-        chestSlots[1] = makeSlot(ItemId.Wood, 12);
-        chestSlots[2] = makeSlot(ItemId.Coal, 6);
-        chestSlots[3] = makeSlot(ItemId.IronIngot, 3);
-        chestSlots[4] = makeSlot(ItemId.Wool, 3);
-        chestSlots[5] = makeSlot(ItemId.Stick, 8);
+        populateHouseChestLoot(
+          chestSlots,
+          this.worldGen.seed,
+          this.lootSessionSalt,
+          h.chestX,
+          h.chestY,
+          h.chestZ,
+        );
       }
 
       if (!this.mobs.hasSpawnedHome(h.id)) {
@@ -3670,8 +3791,8 @@ export class JohnnyCraftEngine {
       this.audio.playHit(hit.blockId, biome);
     }
 
-    // Smooth time-based darkening gradient: fades to full black right before the block breaks
-    this.crackMaterial.opacity = Math.min(1, Math.max(0, this.miningProgress / 0.92));
+    // Smooth time-based darkening gradient: fades to 37% dark right before the block breaks
+    this.crackMaterial.opacity = Math.min(0.37, Math.max(0, (this.miningProgress / 0.92) * 0.37));
     const bounds = this.getHighlightBounds(hit.x, hit.y, hit.z, hit.blockId);
     const [bx0, by0, bz0, bx1, by1, bz1] = bounds;
     this.crackMesh.scale.set(bx1 - bx0, by1 - by0, bz1 - bz0);
