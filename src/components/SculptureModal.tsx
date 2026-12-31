@@ -92,7 +92,26 @@ export function SculptureModal({
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.05, 50);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    let renderer: THREE.WebGLRenderer | null = null;
+    for (const opts of [
+      { antialias: true, powerPreference: 'default' as const, failIfMajorPerformanceCaveat: false },
+      { antialias: false, failIfMajorPerformanceCaveat: false },
+    ]) {
+      try {
+        const candidate = new THREE.WebGLRenderer(opts);
+        const gl = candidate.getContext();
+        if (gl && !gl.isContextLost()) {
+          renderer = candidate;
+          break;
+        }
+        candidate.dispose();
+      } catch {
+        // Try next fallback configuration
+      }
+    }
+    if (!renderer) {
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -323,6 +342,14 @@ export function SculptureModal({
     };
 
     const handleContextMenu = (e: MouseEvent) => e.preventDefault();
+    let isContextLost = false;
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      isContextLost = true;
+    };
+    const handleContextRestored = () => {
+      isContextLost = false;
+    };
 
     const dom = renderer.domElement;
     dom.addEventListener('pointerdown', handlePointerDown);
@@ -330,11 +357,16 @@ export function SculptureModal({
     window.addEventListener('pointerup', handlePointerUp);
     dom.addEventListener('wheel', handleWheel, { passive: false });
     dom.addEventListener('contextmenu', handleContextMenu);
+    dom.addEventListener('webglcontextlost', handleContextLost);
+    dom.addEventListener('webglcontextrestored', handleContextRestored);
 
     let rafId = 0;
     const animate = () => {
       rafId = requestAnimationFrame(animate);
-      renderer.render(scene, camera);
+      const gl = renderer.getContext();
+      if (!isContextLost && gl && !gl.isContextLost()) {
+        renderer.render(scene, camera);
+      }
     };
     animate();
 
@@ -345,10 +377,18 @@ export function SculptureModal({
       window.removeEventListener('pointerup', handlePointerUp);
       dom.removeEventListener('wheel', handleWheel);
       dom.removeEventListener('contextmenu', handleContextMenu);
+      dom.removeEventListener('webglcontextlost', handleContextLost);
+      dom.removeEventListener('webglcontextrestored', handleContextRestored);
       sculptMesh.geometry.dispose();
       sculptMat.dispose();
       outerEdges.dispose();
       (outerFrame.material as THREE.Material).dispose();
+      floorGrid.geometry.dispose();
+      if (Array.isArray(floorGrid.material)) {
+        floorGrid.material.forEach((m) => m.dispose());
+      } else {
+        floorGrid.material.dispose();
+      }
       floorPlaneGeo.dispose();
       (floorPlane.material as THREE.Material).dispose();
       hoverGeo.dispose();

@@ -315,19 +315,38 @@ function cloneSlots(slots: Array<InventorySlot | null>): Array<InventorySlot | n
   return slots.map((slot) => (slot ? { ...slot } : null));
 }
 
-function detectSoftwareGl(): boolean {
+function isContextSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
     return true;
   }
+}
+
+function createSafeWebGLRenderer(): THREE.WebGLRenderer {
+  const attempts: THREE.WebGLRendererParameters[] = [
+    { antialias: true, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
+    { antialias: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false },
+    { antialias: false },
+  ];
+  let lastError: unknown = null;
+  for (const params of attempts) {
+    try {
+      const renderer = new THREE.WebGLRenderer(params);
+      const gl = renderer.getContext();
+      if (gl && !gl.isContextLost()) {
+        return renderer;
+      }
+      renderer.dispose();
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  const detail = lastError instanceof Error ? ` (${lastError.message})` : '';
+  throw new Error(`WebGL could not be initialized on this browser or device${detail}.`);
 }
 
 export class JohnnyCraftEngine {
@@ -335,6 +354,7 @@ export class JohnnyCraftEngine {
   private readonly callbacks: EngineCallbacks;
   private readonly isSoftwareGl: boolean;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget | null;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly textures: VoxelTextureBundle;
@@ -516,23 +536,19 @@ export class JohnnyCraftEngine {
   constructor(container: HTMLElement, callbacks: EngineCallbacks, initialSeed = 42069) {
     this.container = container;
     this.callbacks = callbacks;
-    this.isSoftwareGl = detectSoftwareGl();
     this.audio = new VoxelAudio();
-
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    this.renderer = createSafeWebGLRenderer();
+    this.isSoftwareGl = isContextSoftwareGl(this.renderer.getContext());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(
-      container.clientWidth || window.innerWidth,
-      container.clientHeight || window.innerHeight,
+      Math.max(1, container.clientWidth || window.innerWidth),
+      Math.max(1, container.clientHeight || window.innerHeight),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -542,9 +558,22 @@ export class JohnnyCraftEngine {
     this.scene.background = new THREE.Color(SKY_HORIZON_HEX);
     this.scene.fog = new THREE.FogExp2(SKY_HORIZON_HEX, 0.0088);
 
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmremGenerator.dispose();
+    this.envRenderTarget = null;
+    if (!this.isSoftwareGl) {
+      let pmremGenerator: THREE.PMREMGenerator | null = null;
+      let envScene: RoomEnvironment | null = null;
+      try {
+        pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+        envScene = new RoomEnvironment();
+        this.envRenderTarget = pmremGenerator.fromScene(envScene, 0.04);
+        this.scene.environment = this.envRenderTarget.texture;
+      } catch {
+        // Skip IBL when float/half-float render targets are unsupported
+      } finally {
+        envScene?.dispose();
+        pmremGenerator?.dispose();
+      }
+    }
 
     const aspect =
       (container.clientWidth || window.innerWidth) /
@@ -722,7 +751,11 @@ export class JohnnyCraftEngine {
     this.resetWorld(initialSeed);
 
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Shaders will compile lazily on first draw if precompilation is unsupported
+      }
     }
 
     this.handleResizeBound = this.handleResize.bind(this);
@@ -1490,7 +1523,13 @@ export class JohnnyCraftEngine {
       const img = new Image();
       const tex = new THREE.Texture(img);
       img.onload = () => {
-        tex.needsUpdate = true;
+        if (img.naturalWidth > 0) {
+          tex.needsUpdate = true;
+        }
+      };
+      img.onerror = () => {
+        // Prevent WebGL texImage2D errors when an image fails to load
+        tex.needsUpdate = false;
       };
       img.src = this.textures.icons[itemId];
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -4766,12 +4805,17 @@ export class JohnnyCraftEngine {
 
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (gl && typeof gl.fenceSync === 'function') {
+    if (this.contextLost || !gl || gl.isContextLost()) {
+      this.frameId = window.setTimeout(cb, 250);
+      return;
+    }
+    if (typeof gl.fenceSync === 'function') {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (this.isDisposed) {
-          if (sync) gl.deleteSync(sync);
+        if (this.isDisposed || this.contextLost || gl.isContextLost()) {
+          if (sync && !gl.isContextLost()) gl.deleteSync(sync);
+          if (!this.isDisposed) this.frameId = window.setTimeout(cb, 250);
           return;
         }
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
@@ -4837,7 +4881,8 @@ export class JohnnyCraftEngine {
     this.remotePlayers.update(dt);
     this.updateSkyAnchors(dt);
 
-    if (!this.contextLost) {
+    const gl = this.renderer.getContext();
+    if (!this.contextLost && gl && !gl.isContextLost()) {
       this.renderer.render(this.scene, this.camera);
     }
 
@@ -4854,7 +4899,7 @@ export class JohnnyCraftEngine {
   }
 
   private handleResize(): void {
-    const w = this.container.clientWidth || window.innerWidth;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -5135,6 +5180,8 @@ export class JohnnyCraftEngine {
     (this.particleMesh.material as THREE.Material).dispose();
     this.audio.dispose();
 
+    this.envRenderTarget?.dispose();
+    this.scene.environment = null;
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
       this.container.removeChild(dom);

@@ -558,6 +558,29 @@ function drawDoorIcon(): string {
   });
 }
 
+function drawPorkchopIcon(cooked: boolean): string {
+  return drawSpriteIcon((px) => {
+    const outline = cooked ? '#4f2814' : '#8f3f4a';
+    const light = cooked ? '#b5744a' : '#e38a94';
+    const dark = cooked ? '#8c5230' : '#d57480';
+    const fat = cooked ? '#d9b589' : '#f4d9d9';
+    for (let y = 5; y <= 12; y++) {
+      for (let x = 2; x <= 13; x++) {
+        const dx = x - 7.5;
+        const dy = y - 8.5;
+        const d = (dx * dx) / 28 + (dy * dy) / 14;
+        if (d <= 1.0) {
+          if (d >= 0.72) px(x, y, outline);
+          else if ((x >= 8 && x <= 11 && y >= 7 && y <= 9) || (x === 6 && y === 8)) px(x, y, fat);
+          else px(x, y, (x + y) % 2 === 0 ? light : dark);
+        }
+      }
+    }
+    px(10, 10, '#f5f2ea'); px(11, 10, '#e8e2d4');
+    px(11, 11, '#f5f2ea'); px(12, 11, '#c8bfa9');
+  });
+}
+
 function drawIronHelmetIcon(): string {
   return drawSpriteIcon((px) => {
     for (let y = 3; y <= 11; y++) {
@@ -1066,7 +1089,7 @@ export function createVoxelTextureAtlas(maxAnisotropy: number): VoxelTextureBund
   atlasTexture.generateMipmaps = false;
   atlasTexture.wrapS = THREE.ClampToEdgeWrapping;
   atlasTexture.wrapT = THREE.ClampToEdgeWrapping;
-  atlasTexture.anisotropy = Math.min(4, maxAnisotropy || 1);
+  atlasTexture.anisotropy = Math.max(1, Math.min(4, maxAnisotropy || 1));
   atlasTexture.needsUpdate = true;
 
   const icons: ItemIcons = {
@@ -1111,8 +1134,8 @@ export function createVoxelTextureAtlas(maxAnisotropy: number): VoxelTextureBund
     [ItemId.Coal]: drawCoalIcon(),
     [ItemId.RawIron]: drawRawIronIcon(),
     [ItemId.IronIngot]: drawIronIngotIcon(),
-    [ItemId.Porkchop]: '/assets/aistudio/costume1_77ec6ff5.png',
-    [ItemId.CookedPorkchop]: '/assets/aistudio/costume3_0a7e688f.png',
+    [ItemId.Porkchop]: drawPorkchopIcon(false),
+    [ItemId.CookedPorkchop]: drawPorkchopIcon(true),
     [ItemId.IronHelmet]: drawIronHelmetIcon(),
     [ItemId.IronChestplate]: drawIronChestplateIcon(),
     [ItemId.IronLeggings]: drawIronLeggingsIcon(),
